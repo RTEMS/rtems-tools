@@ -1,0 +1,188 @@
+#! /usr/bin/env python3
+#
+# RTEMS Tools Project (http://www.rtems.org/)
+# Copyright (C) 2026 Intel Corporation
+# All rights reserved.
+#
+# This file is part of the RTEMS Tools package in 'rtems-tools'.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice,
+# this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+# this list of conditions and the following disclaimer in the documentation
+# and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+#
+"""Run a RISC-V Smrnmi test executable under Qemu and deliver RNMIs.
+
+A hart cannot raise a resumable NMI for itself, so a test which needs one
+asks for it. The test prints
+
+    RNMI-READY <line>
+
+once it is prepared to receive the RNMI of the line and then waits for it.
+This script watches the console output for the announcements and asserts the
+RNMI input of the line through the Qemu qtest socket.
+
+The RNMI vector is a property of the processor, so the -cpu option of the
+BSP configuration sets it, for example '-cpu rv64,smrnmi=true,
+rnmi-interrupt-vector=0x84000000,rnmi-exception-vector=0x84000000'. Tests
+which do not ask for an RNMI are not affected, so that the script may be
+used for a complete test suite run.
+
+The Smrnmi support of Qemu is in Qemu 10.0 and later.
+
+Usage: rnmi-qemu <qemu> [<qemu option> ...]
+"""
+
+import ctypes
+import os
+import re
+import signal
+import socket
+import subprocess
+import tempfile
+import sys
+import threading
+import time
+
+# The RNMI input is level-sensitive, so the RNMI is taken again after every
+# mnret while the line is asserted. The assertion should be short, but it
+# has to be long enough for the guest to execute while the host sleeps.
+ASSERT_PERIOD = 0.050
+
+# Set RNMI_QEMU_DEBUG to a file to trace the delivery of the RNMIs.
+DEBUG = os.environ.get('RNMI_QEMU_DEBUG')
+START = time.monotonic()
+
+
+def debug(fmt, *args):
+    if DEBUG is None:
+        return
+    with open(DEBUG, 'a') as f:
+        f.write('[%8.3f %6d] %s\n' %
+                (time.monotonic() - START, os.getpid(), fmt % args))
+
+MARKER = re.compile(rb'RNMI-READY\s+(\d+)')
+
+
+class Injector:
+    """Asserts the RNMI input through the qtest socket."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.ready = threading.Event()
+        self.socket = socket.socket(socket.AF_UNIX)
+        threading.Thread(target=self._connect, daemon=True).start()
+
+    def _connect(self):
+        # The guest may announce before Qemu created the socket.
+        for _ in range(400):
+            if os.path.exists(self.path):
+                try:
+                    self.socket.connect(self.path)
+                    self.ready.set()
+                    debug('qtest connected: %s', self.path)
+                    return
+                except OSError as oe:
+                    debug('qtest connect failed: %s', oe)
+            time.sleep(0.05)
+        debug('qtest socket never appeared: %s', self.path)
+
+    def inject(self, line):
+        if not self.ready.wait(timeout=30):
+            print('rnmi-qemu: no qtest socket, cannot deliver RNMI %s' % line,
+                  file=sys.stderr)
+            return
+        target = '/machine/soc0/harts[0]'
+        with self.lock:
+            try:
+                for level in (1, 0):
+                    self.socket.sendall(
+                        ('set_irq_in %s riscv.cpu.rnmi %s %d\n' %
+                         (target, line, level)).encode())
+                    if level == 1:
+                        time.sleep(ASSERT_PERIOD)
+                debug('delivered RNMI line %s', line)
+            except OSError as oe:
+                debug('qtest write failed: %s', oe)
+                print('rnmi-qemu: qtest write failed: %s' % oe,
+                      file=sys.stderr)
+
+
+def kill_with_parent():
+    # The tester kills this script on a timeout, which must also stop Qemu
+    try:
+        PR_SET_PDEATHSIG = 1
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+    except (AttributeError, OSError):
+        pass
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+
+    command = argv[1:]
+
+    # A UNIX socket path is limited to 108 bytes, so do not derive it
+    # from the path of the executable.
+    sock = os.path.join(tempfile.gettempdir(),
+                        'rnmi-qemu-%d.sock' % os.getpid())
+    if os.path.exists(sock):
+        os.unlink(sock)
+    command += [
+        '-qtest',
+        'unix:%s,server=on,wait=off' % sock,
+        # Keep the qtest protocol log out of the console output.
+        '-qtest-log',
+        os.devnull,
+    ]
+    injector = Injector(sock)
+
+    debug('command: %s', ' '.join(command))
+
+    qemu = subprocess.Popen(command,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            preexec_fn=kill_with_parent)
+    try:
+        out = sys.stdout.buffer
+        for line in qemu.stdout:
+            out.write(line)
+            out.flush()
+            found = MARKER.search(line)
+            if found:
+                debug('marker: %s', line.rstrip().decode(errors='replace'))
+                want = found.group(1).decode()
+                threading.Thread(target=injector.inject,
+                                 args=(want, ),
+                                 daemon=True).start()
+    finally:
+        status = qemu.wait()
+        debug('qemu exited with %s', status)
+        if os.path.exists(injector.path):
+            os.unlink(injector.path)
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
