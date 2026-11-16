@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <utility>
 #include <vector>
 
 #include <cxxabi.h>
@@ -374,7 +375,7 @@ namespace rap
           }
         }
 
-        relocs.push_back (reloc);
+        relocs.push_back (std::move (reloc));
       }
 
       std::stable_sort (relocs.begin (), relocs.end (), reloc_offset_compare ());
