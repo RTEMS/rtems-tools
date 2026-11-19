@@ -267,18 +267,15 @@ struct output_sym
   };
   rld::process::tempfile& c;
   const bool              embed;
-  const bool              weak;
   const output_mode       mode;
   size_t&                 index;
 
   output_sym(rld::process::tempfile& c_,
              bool                    embed_,
-             bool                    weak_,
              output_mode             mode_,
              size_t&                 index_)
     : c (c_),
       embed (embed_),
-      weak (weak_),
       mode (mode_),
       index (index_) {
   }
@@ -292,9 +289,10 @@ output_sym::operator ()(const rld::symbols::symtab::value_type& value)
   const rld::symbols::symbol& sym = *(value.second);
 
   /*
-   * Weak symbols without a value are probably unresolved externs. Ignore them.
+   * Weak symbols that are not defined in the kernel are unresolved externs.
+   * Ignore them; a reference from the symbol table would make them strong.
    */
-  if (weak && sym.value () == 0)
+  if (sym.is_weak () && sym.section_index () == SHN_UNDEF)
     return;
 
   /*
@@ -388,7 +386,7 @@ generate_c (rld::process::tempfile& c,
   size_t index = 0;
   std::for_each (symbols.begin (),
                  symbols.end (),
-                 output_sym (c, embed, false,
+                 output_sym (c, embed,
                              output_sym::output_mode::symbol, index));
 
   temporary_file_paint (c, c_sym_table_end);
@@ -397,20 +395,20 @@ generate_c (rld::process::tempfile& c,
     index = 0;
     std::for_each (symbols.begin (),
                    symbols.end (),
-                   output_sym (c, embed, false,
+                   output_sym (c, embed,
                                output_sym::output_mode::tls_count, index));
     if (index != 0) {
       have_tls_symbols = true;
       index = 0;
       std::for_each (symbols.begin (),
                      symbols.end (),
-                     output_sym (c, embed, false,
+                     output_sym (c, embed,
                                  output_sym::output_mode::tls_func, index));
       temporary_file_paint (c, c_tls_call_table_start);
       index = 0;
       std::for_each (symbols.begin (),
                      symbols.end (),
-                     output_sym (c, embed, false,
+                     output_sym (c, embed,
                                  output_sym::output_mode::tls_call_table, index));
       temporary_file_paint (c, c_tls_call_table_end);
     }
