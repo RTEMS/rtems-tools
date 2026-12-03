@@ -146,6 +146,9 @@ static const size_t kEventIRQHandlerExitBits =
 
 struct PerCPUContext {
   FILE* event_stream;
+  uint64_t packet_offset;
+  uint64_t packet_seq_num;
+  uint64_t events_discarded;
   uint64_t timestamp_begin;
   uint64_t timestamp_end;
   uint64_t size_in_bits;
@@ -256,6 +259,10 @@ class LTTNGClient : public Client {
                                      const char* value);
 
   void OpenStreamFiles(uint64_t data);
+
+  void WritePacketContext(PerCPUContext* pcpu, size_t cpu);
+
+  void StartPacket(PerCPUContext* pcpu, const ClientItem& item);
 
   void CloseStreamFiles();
 
@@ -552,11 +559,6 @@ void LTTNGClient::AddThreadName(PerCPUContext* pcpu, const ClientItem& item) {
 
 void LTTNGClient::PrintItem(const ClientItem& item) {
   PerCPUContext& pcpu = per_cpu_[item.cpu];
-  if (pcpu.timestamp_begin == 0) {
-    pcpu.timestamp_begin = item.ns;
-  }
-
-  pcpu.timestamp_end = item.ns;
 
   switch (item.event) {
     case RTEMS_RECORD_THREAD_SWITCH_OUT:
@@ -567,6 +569,8 @@ void LTTNGClient::PrintItem(const ClientItem& item) {
       ThreadSwitchIn(&pcpu, item);
       break;
     case RTEMS_RECORD_PER_CPU_OVERFLOW:
+      StartPacket(&pcpu, item);
+      pcpu.events_discarded += item.data;
       pcpu.executing_is_known = false;
       pcpu.switch_out_is_pending = false;
       WriteRecordItem(&pcpu, item);
@@ -595,6 +599,12 @@ void LTTNGClient::PrintItem(const ClientItem& item) {
       WriteRecordItem(&pcpu, item);
       break;
   }
+
+  if (pcpu.timestamp_begin == 0) {
+    pcpu.timestamp_begin = item.ns;
+  }
+
+  pcpu.timestamp_end = item.ns;
 }
 
 rtems_record_client_status LTTNGClient::Handler(uint64_t bt,
@@ -649,23 +659,82 @@ void LTTNGClient::OpenStreamFiles(uint64_t data) {
       throw ErrnoException("cannot create file '" + filename + "'");
     }
     per_cpu_[i].event_stream = f;
+    per_cpu_[i].packet_offset = 0;
     std::fwrite(&pkt_ctx_, sizeof(pkt_ctx_), 1, f);
   }
+}
+
+/*
+ * The type long of std::fseek() and std::ftell() has only 32 bits on
+ * Windows.  Use the 64-bit variants, so that a stream may exceed 2 GiB.
+ */
+static void SeekStream(FILE* stream, uint64_t offset, int whence) {
+#ifdef _WIN32
+  int rv = _fseeki64(stream, static_cast<__int64>(offset), whence);
+#else
+  int rv = fseeko(stream, static_cast<off_t>(offset), whence);
+#endif
+
+  if (rv != 0) {
+    throw ErrnoException("cannot seek in stream file");
+  }
+}
+
+static uint64_t TellStream(FILE* stream) {
+#ifdef _WIN32
+  __int64 offset = _ftelli64(stream);
+#else
+  off_t offset = ftello(stream);
+#endif
+
+  if (offset < 0) {
+    throw ErrnoException("cannot get the position in stream file");
+  }
+
+  return static_cast<uint64_t>(offset);
+}
+
+void LTTNGClient::WritePacketContext(PerCPUContext* pcpu, size_t cpu) {
+  SeekStream(pcpu->event_stream, pcpu->packet_offset, SEEK_SET);
+
+  pkt_ctx_.header.stream_instance_id = cpu;
+  pkt_ctx_.timestamp_begin = pcpu->timestamp_begin;
+  pkt_ctx_.timestamp_end = pcpu->timestamp_end;
+  pkt_ctx_.content_size = pcpu->size_in_bits + kPacketContextBits;
+  pkt_ctx_.packet_size = pkt_ctx_.content_size;
+  pkt_ctx_.packet_seq_num = pcpu->packet_seq_num;
+  pkt_ctx_.events_discarded = pcpu->events_discarded;
+  pkt_ctx_.cpu_id = cpu;
+
+  std::fwrite(&pkt_ctx_, sizeof(pkt_ctx_), 1, pcpu->event_stream);
+}
+
+/*
+ * The items lost through an overflow are between two packets.  The
+ * events_discarded member of the packet context is a counter over all packets
+ * of the stream, so that a trace viewer reports the lost items at the packet
+ * boundary.  The record items do not tell how many events the lost items
+ * contained, so the counter counts items.
+ */
+void LTTNGClient::StartPacket(PerCPUContext* pcpu, const ClientItem& item) {
+  if (pcpu->timestamp_begin == 0) {
+    pcpu->timestamp_begin = item.ns;
+    pcpu->timestamp_end = item.ns;
+  }
+
+  WritePacketContext(pcpu, item.cpu);
+  SeekStream(pcpu->event_stream, 0, SEEK_END);
+  pcpu->packet_offset = TellStream(pcpu->event_stream);
+  ++pcpu->packet_seq_num;
+  pcpu->size_in_bits = 0;
+  pcpu->timestamp_begin = item.ns;
+  std::fwrite(&pkt_ctx_, sizeof(pkt_ctx_), 1, pcpu->event_stream);
 }
 
 void LTTNGClient::CloseStreamFiles() {
   for (size_t i = 0; i < cpu_count_; ++i) {
     PerCPUContext* pcpu = &per_cpu_[i];
-    std::fseek(pcpu->event_stream, 0, SEEK_SET);
-
-    pkt_ctx_.header.stream_instance_id = i;
-    pkt_ctx_.timestamp_begin = pcpu->timestamp_begin;
-    pkt_ctx_.timestamp_end = pcpu->timestamp_end;
-    pkt_ctx_.content_size = pcpu->size_in_bits + kPacketContextBits;
-    pkt_ctx_.packet_size = pkt_ctx_.content_size;
-    pkt_ctx_.cpu_id = i;
-
-    std::fwrite(&pkt_ctx_, sizeof(pkt_ctx_), 1, pcpu->event_stream);
+    WritePacketContext(pcpu, i);
     std::fclose(pcpu->event_stream);
   }
 }
