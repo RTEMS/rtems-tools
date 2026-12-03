@@ -152,6 +152,9 @@ struct PerCPUContext {
   uint32_t thread_id;
   uint64_t thread_ns;
   size_t thread_name_index;
+  uint32_t executing;
+  bool executing_is_known;
+  bool switch_out_is_pending;
   EventRecordItem record_item;
   EventSchedSwitch sched_switch;
   EventIRQHandlerEntry irq_handler_entry;
@@ -232,7 +235,11 @@ class LTTNGClient : public Client {
 
   void WriteRecordItem(PerCPUContext* pcpu, const ClientItem& item);
 
+  void SetSchedSwitchPrev(PerCPUContext* pcpu, const ClientItem& item);
+
   void WriteSchedSwitch(PerCPUContext* pcpu, const ClientItem& item);
+
+  void ThreadSwitchIn(PerCPUContext* pcpu, const ClientItem& item);
 
   void WriteIRQHandlerEntry(PerCPUContext* pcpu, const ClientItem& item);
 
@@ -422,6 +429,22 @@ void LTTNGClient::WriteRecordItem(PerCPUContext* pcpu, const ClientItem& item) {
   }
 }
 
+void LTTNGClient::SetSchedSwitchPrev(PerCPUContext* pcpu,
+                                     const ClientItem& item) {
+  EventSchedSwitch& ss = pcpu->sched_switch;
+  uint32_t api_index = GetAPIIndexOfID(item.data);
+
+  if (IsIdleTaskByAPIIndex(api_index)) {
+    ss.prev_tid = 0;
+    ss.prev_state = TASK_IDLE;
+  } else {
+    ss.prev_tid = item.data;
+    ss.prev_state = TASK_RUNNING;
+  }
+
+  CopyThreadName(item, api_index, ss.prev_comm);
+}
+
 void LTTNGClient::WriteSchedSwitch(PerCPUContext* pcpu,
                                    const ClientItem& item) {
   pcpu->size_in_bits += kEventSchedSwitchBits;
@@ -434,6 +457,41 @@ void LTTNGClient::WriteSchedSwitch(PerCPUContext* pcpu,
 
   CopyThreadName(item, api_index, ss.next_comm);
   std::fwrite(&ss, sizeof(ss), 1, pcpu->event_stream);
+}
+
+/*
+ * A thread switch produces a THREAD_SWITCH_OUT item on the processor before
+ * the context switch and a THREAD_SWITCH_IN item on the same processor after
+ * the context switch.  Depending on the RTEMS version, the two items share a
+ * timestamp or have distinct timestamps, and other items of the processor may
+ * be in between.  A THREAD_SWITCH_IN item without a THREAD_SWITCH_OUT item
+ * occurs at the start of a processor and at a thread self restart.
+ */
+void LTTNGClient::ThreadSwitchIn(PerCPUContext* pcpu, const ClientItem& item) {
+  bool write = true;
+
+  if (!pcpu->switch_out_is_pending) {
+    if (!pcpu->executing_is_known) {
+      EventSchedSwitch& ss = pcpu->sched_switch;
+      ss.prev_tid = 0;
+      ss.prev_state = TASK_IDLE;
+      std::memcpy(ss.prev_comm, kEmptyThreadName, THREAD_NAME_SIZE);
+    } else if (pcpu->executing != item.data) {
+      ClientItem prev = item;
+      prev.data = pcpu->executing;
+      SetSchedSwitchPrev(pcpu, prev);
+    } else {
+      write = false;
+    }
+  }
+
+  if (write) {
+    WriteSchedSwitch(pcpu, item);
+  }
+
+  pcpu->executing = static_cast<uint32_t>(item.data);
+  pcpu->executing_is_known = true;
+  pcpu->switch_out_is_pending = false;
 }
 
 void LTTNGClient::WriteIRQHandlerEntry(PerCPUContext* pcpu,
@@ -500,27 +558,18 @@ void LTTNGClient::PrintItem(const ClientItem& item) {
 
   pcpu.timestamp_end = item.ns;
 
-  EventSchedSwitch& ss = pcpu.sched_switch;
   switch (item.event) {
-    case RTEMS_RECORD_THREAD_SWITCH_OUT: {
-      uint32_t api_index = GetAPIIndexOfID(item.data);
-      ss.header.ns = item.ns;
-
-      if (IsIdleTaskByAPIIndex(api_index)) {
-        ss.prev_tid = 0;
-        ss.prev_state = TASK_IDLE;
-      } else {
-        ss.prev_tid = item.data;
-        ss.prev_state = TASK_RUNNING;
-      }
-
-      CopyThreadName(item, api_index, ss.prev_comm);
+    case RTEMS_RECORD_THREAD_SWITCH_OUT:
+      SetSchedSwitchPrev(&pcpu, item);
+      pcpu.switch_out_is_pending = true;
       break;
-    }
     case RTEMS_RECORD_THREAD_SWITCH_IN:
-      if (item.ns == ss.header.ns) {
-        WriteSchedSwitch(&pcpu, item);
-      }
+      ThreadSwitchIn(&pcpu, item);
+      break;
+    case RTEMS_RECORD_PER_CPU_OVERFLOW:
+      pcpu.executing_is_known = false;
+      pcpu.switch_out_is_pending = false;
+      WriteRecordItem(&pcpu, item);
       break;
     case RTEMS_RECORD_THREAD_CREATE:
     case RTEMS_RECORD_THREAD_ID:
