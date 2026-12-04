@@ -40,9 +40,9 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
-#include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #ifdef HAVE_LLVM_DEBUGINFO_SYMBOLIZE_SYMBOLIZE_H
@@ -144,8 +144,12 @@ struct EventIRQHandlerExit {
 static const size_t kEventIRQHandlerExitBits =
     sizeof(EventIRQHandlerExit) * BITS_PER_CHAR;
 
+static const size_t kStreamBufferSize = 65536;
+
 struct PerCPUContext {
   FILE* event_stream;
+  std::vector<char> buffer;
+  size_t buffer_used;
   uint64_t packet_offset;
   uint64_t packet_seq_num;
   uint64_t events_discarded;
@@ -163,6 +167,29 @@ struct PerCPUContext {
   EventIRQHandlerEntry irq_handler_entry;
   EventIRQHandlerExit irq_handler_exit;
 };
+
+/*
+ * The events of a processor go through its buffer to the unbuffered stream
+ * file.
+ */
+static void FlushStream(PerCPUContext* pcpu) {
+  std::fwrite(pcpu->buffer.data(), pcpu->buffer_used, 1, pcpu->event_stream);
+  pcpu->buffer_used = 0;
+}
+
+static void WriteStream(PerCPUContext* pcpu, const void* data, size_t size) {
+  if (pcpu->buffer_used + size > pcpu->buffer.size()) {
+    FlushStream(pcpu);
+
+    if (size > pcpu->buffer.size()) {
+      std::fwrite(data, size, 1, pcpu->event_stream);
+      return;
+    }
+  }
+
+  std::memcpy(&pcpu->buffer[pcpu->buffer_used], data, size);
+  pcpu->buffer_used += size;
+}
 
 class LTTNGClient : public Client {
  public:
@@ -208,7 +235,7 @@ class LTTNGClient : public Client {
 
   bool resolve_address_ = false;
 
-  typedef std::map<uint64_t, std::vector<char>> AddressToLineMap;
+  typedef std::unordered_map<uint64_t, std::vector<char>> AddressToLineMap;
 
   AddressToLineMap address_to_line_;
 
@@ -421,9 +448,8 @@ void LTTNGClient::WriteRecordItem(PerCPUContext* pcpu, const ClientItem& item) {
 
     pcpu->size_in_bits += (sizeof(header) + it->second.size()) * BITS_PER_CHAR;
 
-    std::fwrite(&header, sizeof(header), 1, pcpu->event_stream);
-    std::fwrite(&(*it->second.begin()), it->second.size(), 1,
-                pcpu->event_stream);
+    WriteStream(pcpu, &header, sizeof(header));
+    WriteStream(pcpu, it->second.data(), it->second.size());
   } else {
     pcpu->size_in_bits += kEventRecordItemBits;
 
@@ -432,7 +458,7 @@ void LTTNGClient::WriteRecordItem(PerCPUContext* pcpu, const ClientItem& item) {
     ri.header.event_id = item.event;
     ri.data = item.data;
 
-    std::fwrite(&ri, sizeof(ri), 1, pcpu->event_stream);
+    WriteStream(pcpu, &ri, sizeof(ri));
   }
 }
 
@@ -463,7 +489,7 @@ void LTTNGClient::WriteSchedSwitch(PerCPUContext* pcpu,
   ss.next_tid = IsIdleTaskByAPIIndex(api_index) ? 0 : item.data;
 
   CopyThreadName(item, api_index, ss.next_comm);
-  std::fwrite(&ss, sizeof(ss), 1, pcpu->event_stream);
+  WriteStream(pcpu, &ss, sizeof(ss));
 }
 
 /*
@@ -508,7 +534,7 @@ void LTTNGClient::WriteIRQHandlerEntry(PerCPUContext* pcpu,
   EventIRQHandlerEntry& ih = pcpu->irq_handler_entry;
   ih.header.ns = item.ns;
   ih.irq = static_cast<int32_t>(item.data);
-  std::fwrite(&ih, sizeof(ih), 1, pcpu->event_stream);
+  WriteStream(pcpu, &ih, sizeof(ih));
 }
 
 void LTTNGClient::WriteIRQHandlerExit(PerCPUContext* pcpu,
@@ -518,7 +544,7 @@ void LTTNGClient::WriteIRQHandlerExit(PerCPUContext* pcpu,
   EventIRQHandlerExit& ih = pcpu->irq_handler_exit;
   ih.header.ns = item.ns;
   ih.irq = static_cast<int32_t>(item.data);
-  std::fwrite(&ih, sizeof(ih), 1, pcpu->event_stream);
+  WriteStream(pcpu, &ih, sizeof(ih));
 }
 
 void LTTNGClient::ResetThreadName(PerCPUContext* pcpu, const ClientItem& item) {
@@ -658,9 +684,13 @@ void LTTNGClient::OpenStreamFiles(uint64_t data) {
     if (f == NULL) {
       throw ErrnoException("cannot create file '" + filename + "'");
     }
-    per_cpu_[i].event_stream = f;
-    per_cpu_[i].packet_offset = 0;
-    std::fwrite(&pkt_ctx_, sizeof(pkt_ctx_), 1, f);
+    std::setvbuf(f, nullptr, _IONBF, 0);
+    PerCPUContext* pcpu = &per_cpu_[i];
+    pcpu->event_stream = f;
+    pcpu->buffer.resize(kStreamBufferSize);
+    pcpu->buffer_used = 0;
+    pcpu->packet_offset = 0;
+    WriteStream(pcpu, &pkt_ctx_, sizeof(pkt_ctx_));
   }
 }
 
@@ -695,6 +725,7 @@ static uint64_t TellStream(FILE* stream) {
 }
 
 void LTTNGClient::WritePacketContext(PerCPUContext* pcpu, size_t cpu) {
+  FlushStream(pcpu);
   SeekStream(pcpu->event_stream, pcpu->packet_offset, SEEK_SET);
 
   pkt_ctx_.header.stream_instance_id = cpu;
@@ -728,7 +759,7 @@ void LTTNGClient::StartPacket(PerCPUContext* pcpu, const ClientItem& item) {
   ++pcpu->packet_seq_num;
   pcpu->size_in_bits = 0;
   pcpu->timestamp_begin = item.ns;
-  std::fwrite(&pkt_ctx_, sizeof(pkt_ctx_), 1, pcpu->event_stream);
+  WriteStream(pcpu, &pkt_ctx_, sizeof(pkt_ctx_));
 }
 
 void LTTNGClient::CloseStreamFiles() {
