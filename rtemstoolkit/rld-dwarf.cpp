@@ -1,122 +1,35 @@
 /*
- * Copyright (c) 2018, Chris Johns <chrisj@rtems.org>
+ * Copyright (c) 2018-2026, Chris Johns <chrisj@rtems.org>
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
  * copyright notice and this permission notice appear in all copies.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
- * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- */
-/**
- * @file
- *
- * @ingroup rtems-ld
- *
- * @brief RTEMS Linker DWARF module manages the DWARF format images.
- *
  */
 
-#include <string.h>
-
-#include <iostream>
+#include <algorithm>
 #include <iomanip>
-#include <list>
-#include <map>
+#include <iostream>
+#include <sstream>
 
 #include <rld.h>
 #include <rld-path.h>
 #include <rld-dwarf.h>
+#include <rld-elf.h>
 #include <rld-symbols.h>
 
 namespace rld
 {
   namespace dwarf
   {
-    typedef std::vector < dwarf_die > dies_active;
-    dies_active active_dies;
-
-    bool active_dies_present (dwarf_die die)
-    {
-      return std::find (active_dies.begin(), active_dies.end(), die) != active_dies.end();
-    }
-
-    void dies_active_add (dwarf_die die)
-    {
-      if (active_dies_present (die))
-      {
-        std::cout << "DDdd : dup : " << die << std::endl;
-      }
-      else
-      {
-        active_dies.push_back (die);
-      }
-    }
-
-    void dies_active_remove (dwarf_die die)
-    {
-      dies_active::iterator di = std::find (active_dies.begin(), active_dies.end(), die);
-      if (di == active_dies.end ())
-      {
-        std::cout << "DDdd : no found : " << die << std::endl;
-      }
-      else
-      {
-        active_dies.erase (di);
-      }
-    }
-
-    /**
-     * The libdwarf error.
-     */
-    void libdwarf_error_check (const std::string where,
-                               int               result,
-                               dwarf_error&      error)
-    {
-      if (result != DW_DLV_OK)
-      {
-        std::ostringstream exe_where;
-        std::string        what;
-        exe_where << "dwarf:" << where;
-        what = ::dwarf_errmsg (error);
-        throw rld::error (what, exe_where.str ());
-      }
-    }
-
-    address::address (const sources& source, dwarf_line& line)
-      : addr (0),
+    address::address (const sources& source, const dwarf_line& line)
+      : addr (line.address),
         source (&source),
-        source_index (-1),
-        source_line (-1),
-        begin_statement (false),
-        block (false),
-        end_sequence (false)
+        source_index (line.file_index),
+        source_line (static_cast<dwarf_signed> (line.line)),
+        begin_statement (line.is_stmt),
+        block (line.basic_block),
+        end_sequence (line.end_sequence)
     {
-      dwarf_error de;
-      int         dr;
-      dr = ::dwarf_lineaddr(line, &addr, &de);
-      libdwarf_error_check ("address::address", dr, de);
-      dr = ::dwarf_line_srcfileno(line, &source_index, &de);
-      libdwarf_error_check ("address::address", dr, de);
-      dwarf_unsigned src_line;
-      dr = ::dwarf_lineno(line, &src_line, &de);
-      libdwarf_error_check ("address::address", dr, de);
-      source_line = src_line;
-      dwarf_bool b;
-      dr = ::dwarf_linebeginstatement(line, &b, &de);
-      libdwarf_error_check ("address::address", dr, de);
-      begin_statement = b ? true : false;
-      dr = ::dwarf_lineblock(line, &b, &de);
-      libdwarf_error_check ("address::address", dr, de);
-      block = b ? true : false;
-      dr = ::dwarf_lineendsequence(line, &b, &de);
-      libdwarf_error_check ("address::address", dr, de);
-      end_sequence = b ? true : false;
     }
 
     address::address (const address& orig, const sources& source)
@@ -155,7 +68,7 @@ namespace rld
     address::address ()
       : addr (0),
         source (nullptr),
-        source_index (-1),
+        source_index (0),
         source_line (-1),
         begin_statement (false),
         block (false),
@@ -169,49 +82,21 @@ namespace rld
       source_line = -1;
     }
 
-    bool
-    address::valid () const
-    {
-      return source != nullptr && source_line > 0;
-    }
-
-    dwarf_address
-    address::location () const
-    {
-      return addr;
-    }
+    bool address::valid () const { return source != nullptr && source_line > 0; }
+    dwarf_address address::location () const { return addr; }
 
     std::string
     address::path () const
     {
       if (source == nullptr)
         throw rld::error ("invalid source pointer", "dwarf:address:path");
-      return (*source)[source_index];
+      return (*source)[static_cast<int> (source_index)];
     }
 
-    int
-    address::line () const
-    {
-      return source_line;
-    }
-
-    bool
-    address::is_a_begin_statement () const
-    {
-      return begin_statement;
-    }
-
-    bool
-    address::is_in_a_block () const
-    {
-      return block;
-    }
-
-    bool
-    address::is_an_end_sequence () const
-    {
-      return end_sequence;
-    }
+    int address::line () const { return static_cast<int> (source_line); }
+    bool address::is_a_begin_statement () const { return begin_statement; }
+    bool address::is_in_a_block () const { return block; }
+    bool address::is_an_end_sequence () const { return end_sequence; }
 
     address&
     address::operator = (const address& rhs)
@@ -229,25 +114,11 @@ namespace rld
       return *this;
     }
 
-    bool
-    address::operator < (const address& rhs) const
-    {
-      return addr < rhs.addr;
-    }
+    bool address::operator < (const address& rhs) const { return addr < rhs.addr; }
 
-    range::range (const dwarf_ranges* range)
-      : range_ (range)
-    {
-    }
-
-    range::range (const range& orig)
-      : range_ (orig.range_)
-    {
-    }
-
-    range::~range ()
-    {
-    }
+    range::range (const dwarf_ranges* range) : range_ (range) {}
+    range::range (const range& orig) : range_ (orig.range_) {}
+    range::~range () {}
 
     dwarf_unsigned
     range::addr1 () const
@@ -273,23 +144,8 @@ namespace rld
       return range_->dwr_type;
     }
 
-    bool
-    range::empty () const
-    {
-      /**
-       * See DWARF 2.17.3.
-       *
-       * A bounded range entry whose beginning and ending address offsets are
-       * equal (including zero) indicates an empty range and may be ignored.
-       */
-      return type () == DW_RANGES_ENTRY && addr1 () == addr2 ();
-    }
-
-    bool
-    range::end () const
-    {
-      return type () == DW_RANGES_END;
-    }
+    bool range::empty () const { return type () == DW_RANGES_ENTRY && addr1 () == addr2 (); }
+    bool range::end () const { return type () == DW_RANGES_END; }
 
     range&
     range::operator = (const range& rhs)
@@ -304,11 +160,7 @@ namespace rld
     {
       dwarf_ranges_type type_ = type ();
       const char*       type_s = "invalid";
-      const char*       type_labels[] = {
-        "BOUNDED",
-        "BASE",
-        "END"
-      };
+      const char*       type_labels[] = { "BOUNDED", "BASE", "END" };
       if (type_ <= DW_RANGES_END)
         type_s = type_labels[type_];
       out << type_s << '-'
@@ -320,131 +172,126 @@ namespace rld
 
     address_ranges::address_ranges (file& debug)
       : debug (debug),
-        offset (-1),
-        dranges (nullptr),
-        dranges_count (0)
+        offset (0)
     {
     }
 
     address_ranges::address_ranges (debug_info_entry& die)
       : debug (die.get_debug ()),
-        offset (-1),
-        dranges (nullptr),
-        dranges_count (0)
+        offset (0)
     {
       load (die, false);
     }
 
     address_ranges::address_ranges (file& debug, dwarf_offset offset)
       : debug (debug),
-        offset (offset),
-        dranges (nullptr),
-        dranges_count (0)
+        offset (offset)
     {
       load (offset, false);
     }
 
     address_ranges::address_ranges (const address_ranges& orig)
       : debug (orig.debug),
-        offset (orig.offset),
-        dranges (nullptr),
-        dranges_count (0)
+        offset (orig.offset)
     {
-      load (orig.offset, false);
+      if (orig.offset != 0)
+        load (orig.offset, false);
     }
 
     address_ranges::~address_ranges ()
     {
-      if (dranges != nullptr)
-      {
-        ::dwarf_ranges_dealloc (debug, dranges, dranges_count);
-        dranges = nullptr;
-        dranges_count = 0;
-        ranges_.clear ();
-      }
+      dranges_storage_.clear ();
+      ranges_.clear ();
     }
 
     bool
     address_ranges::load (debug_info_entry& die, bool error)
     {
-      dwarf_attribute attr;
-      dwarf_error     de;
-      int             dr;
-      dr = ::dwarf_attr (die, DW_AT_ranges, &attr, &de);
-      if (dr != DW_DLV_OK)
-      {
-        if (!error)
-          return false;
-        libdwarf_error_check ("rld:dwarf::address_ranges:load", dr, de);
-      }
-      dr = ::dwarf_global_formref (attr, &offset, &de);
-      if (dr != DW_DLV_OK)
-      {
-        if (!error)
-          return false;
-        libdwarf_error_check ("rld:dwarf::address_ranges:load", dr, de);
-      }
-      load (offset, error);
-      return true;
+      dwarf_unsigned ranges_off = 0;
+      if (!die.attribute (DW_AT_ranges, ranges_off, error))
+        return false;
+      return load (ranges_off, error);
     }
 
     bool
     address_ranges::load (dwarf_offset offset_, bool error)
     {
-      if (offset_ > 0)
+      dranges_storage_.clear ();
+      ranges_.clear ();
+      offset = offset_;
+
+      if (offset_ == 0 || debug.get_debug () == nullptr)
+        return false;
+
+      const auto* ctx = debug.get_debug ();
+      auto sec = ctx->debug_ranges ();
+      if (sec.empty ())
       {
-        if (dranges != nullptr)
-          ::dwarf_ranges_dealloc (debug, dranges, dranges_count);
-
-        ranges_.clear ();
-
-        dranges = nullptr;
-        dranges_count = 0;
-
-        offset = offset_;
-
-        dwarf_error de;
-        int         dr;
-
-        dr = ::dwarf_get_ranges (debug, offset,
-                                 &dranges, &dranges_count, nullptr, &de);
-        if (dr != DW_DLV_OK)
-        {
-          if (!error)
-            return false;
-          libdwarf_error_check ("rld:dwarf::ranges:load", dr, de);
-        }
-
-        if (dranges != nullptr && dranges_count > 0)
-        {
-          for (dwarf_signed r = 0; r < dranges_count; ++r)
-            ranges_.push_back (range (&dranges[r]));
-        }
+        if (error)
+          throw rld::error ("No .debug_ranges section", "rld:dwarf:address_ranges:load");
+        return false;
       }
 
-      return true;
+      rtems::binfmt::cursor cur (sec, ctx->is_little_endian ());
+      if (!cur.seek (static_cast<size_t> (offset_)))
+        return false;
+
+      uint8_t addr_sz = 4;
+      if (!debug.cu_entries ().empty ())
+        addr_sz = debug.cu_entries ()[0].header.address_size;
+
+      const uint64_t base_sel = (addr_sz == 8) ? ~0ULL : 0xFFFFFFFFULL;
+
+      while (!cur.eof ())
+      {
+        uint64_t a1 = (addr_sz == 8) ? cur.read_int<uint64_t> ().value_or (0)
+                                     : cur.read_int<uint32_t> ().value_or (0);
+        uint64_t a2 = (addr_sz == 8) ? cur.read_int<uint64_t> ().value_or (0)
+                                     : cur.read_int<uint32_t> ().value_or (0);
+
+        dwarf_ranges r{};
+        r.dwr_addr1 = a1;
+        r.dwr_addr2 = a2;
+        if (a1 == 0 && a2 == 0)
+        {
+          r.dwr_type = DW_RANGES_END;
+          dranges_storage_.push_back (r);
+          break;
+        }
+        else if (a1 == base_sel)
+        {
+          r.dwr_type = DW_RANGES_ADDRESS_SELECTION;
+        }
+        else
+        {
+          r.dwr_type = DW_RANGES_ENTRY;
+        }
+        dranges_storage_.push_back (r);
+      }
+
+      ranges_.reserve (dranges_storage_.size ());
+      for (const auto& r : dranges_storage_)
+        ranges_.push_back (range (&r));
+
+      return !ranges_.empty ();
     }
 
-    const ranges&
-    address_ranges::get () const
-    {
-      return ranges_;
-    }
-
-    bool
-    address_ranges::empty () const
-    {
-      return ranges_.empty ();
-    }
+    const ranges& address_ranges::get () const { return ranges_; }
+    bool address_ranges::empty () const { return ranges_.empty (); }
 
     address_ranges&
     address_ranges::operator = (const address_ranges& rhs)
     {
       if (this != &rhs)
       {
-        if (debug != rhs.debug)
-          throw rld::error ("invalid debug", "address_ranges:=");
-        load (rhs.offset);
+        if (rhs.offset != 0)
+          load (rhs.offset, false);
+        else
+        {
+          offset = 0;
+          dranges_storage_.clear ();
+          ranges_.clear ();
+        }
       }
       return *this;
     }
@@ -454,7 +301,7 @@ namespace rld
     {
       bool first = true;
       out << '[';
-      for (auto& r : ranges_)
+      for (const auto& r : ranges_)
       {
         if (!first)
           out << ',';
@@ -464,100 +311,80 @@ namespace rld
       out << ']';
     }
 
-    line_addresses::line_addresses (file&             debug,
-                                    debug_info_entry& die)
+    line_addresses::line_addresses (file& debug, debug_info_entry& die)
+    {
+      (void) debug;
+      die.source_lines (lines_);
+    }
+
+    line_addresses::~line_addresses () { lines_.clear (); }
+    size_t line_addresses::count () const { return lines_.size (); }
+
+    const dwarf_line&
+    line_addresses::operator [] (const int index) const
+    {
+      if (index < 0 || static_cast<size_t> (index) >= lines_.size ())
+        throw rld::error ("index out of range", "line_addresses:indexing");
+      return lines_[index];
+    }
+
+    sources::sources (file& debug, dwarf_offset die_offset, bool is_cu_offset)
       : debug (debug),
-        lines (nullptr),
-        count_ (0)
+        die_offset (die_offset),
+        is_cu_offset_ (is_cu_offset),
+        loaded_ (false)
     {
-      if (!die.source_lines (lines, count_))
-      {
-        lines = nullptr;
-        count_ = 0;
-      }
-    }
-
-    line_addresses::~line_addresses ()
-    {
-      if (lines && count_ > 0)
-      {
-        ::dwarf_srclines_dealloc (debug, lines, count_);
-        lines = nullptr;
-        count_ = 0;
-      }
-    }
-
-    size_t
-    line_addresses::count () const
-    {
-      return count_;
-    }
-
-    dwarf_line&
-    line_addresses::operator [] (const int index)
-    {
-      if (index < 0 || index >= count_)
-        throw rld::error ("index out of range",
-                          "line_addresses:indexing");
-      return lines[index];
-    }
-
-    sources::sources (file& debug, dwarf_offset die_offset)
-      : debug (debug),
-        source (nullptr),
-        count (0),
-        die_offset (die_offset)
-    {
-      debug_info_entry die (debug, die_offset);
-      die.source_files (source, count);
     }
 
     sources::sources (const sources& orig)
       : debug (orig.debug),
-        source (nullptr),
-        count (0),
-        die_offset (orig.die_offset)
+        source_ (orig.source_),
+        die_offset (orig.die_offset),
+        is_cu_offset_ (orig.is_cu_offset_),
+        loaded_ (orig.loaded_)
     {
-      /*
-       * In a copy constructor we need to get our own copy of the strings. To
-       * do that we need to get the DIE at the offset in the original.
-       */
-      debug_info_entry die (debug, die_offset);
-      die.source_files (source, count);
     }
 
-    sources::~sources ()
+    sources::~sources () { dealloc (); }
+
+    void
+    sources::ensure_loaded () const
     {
-      dealloc ();
+      if (loaded_)
+        return;
+      loaded_ = true;
+      if (is_cu_offset_)
+      {
+        const auto* raw = debug.find_cu_root_die (die_offset);
+        if (raw != nullptr)
+        {
+          debug_info_entry die (debug, raw);
+          if (die.valid (false))
+            die.source_files (source_);
+        }
+      }
+      else if (die_offset != 0)
+      {
+        debug_info_entry die (debug, die_offset);
+        if (die.valid (false))
+          die.source_files (source_);
+      }
     }
 
     std::string
     sources::operator [] (const int index) const
     {
-      if (index <= 0 || index > count)
+      ensure_loaded ();
+      if (index < 0 || static_cast<size_t> (index) >= source_.size ())
         return "unknown";
-      return std::string (source[index - 1]);
+      return source_[index].empty () ? "unknown" : source_[index];
     }
 
     void
     sources::dealloc ()
     {
-      if (source && count > 0)
-      {
-        /*
-         * The elftoolchain cleans the memory up and there is no compatible
-         * call we can put here so adding the required code causes is a double
-         * free resulting in a crash.
-         */
-        if (false)
-        {
-          for (int s = 0; s < count; ++s)
-            ::dwarf_dealloc (debug, source[s], DW_DLA_STRING);
-          ::dwarf_dealloc (debug, source, DW_DLA_LIST);
-        }
-        source = nullptr;
-        count = 0;
-      }
+      source_.clear ();
+      loaded_ = false;
     }
 
     sources&
@@ -565,12 +392,24 @@ namespace rld
     {
       if (this != &rhs)
       {
-        debug = rhs.debug;
-        source = rhs.source;
-        count = rhs.count;
+        source_ = std::move (rhs.source_);
         die_offset = rhs.die_offset;
-        rhs.source = nullptr;
-        rhs.count = 0;
+        is_cu_offset_ = rhs.is_cu_offset_;
+        loaded_ = rhs.loaded_;
+        rhs.loaded_ = false;
+      }
+      return *this;
+    }
+
+    sources&
+    sources::operator = (const sources& rhs)
+    {
+      if (this != &rhs)
+      {
+        source_ = rhs.source_;
+        die_offset = rhs.die_offset;
+        is_cu_offset_ = rhs.is_cu_offset_;
+        loaded_ = rhs.loaded_;
       }
       return *this;
     }
@@ -578,29 +417,18 @@ namespace rld
     variable::variable (file& debug, debug_info_entry& die)
       : debug (debug),
         external_ (false),
-        declaration_ (false)
+        declaration_ (false),
+        decl_line_ (0)
     {
-      dwarf_bool db;
-
+      dwarf_bool db = false;
       if (die.attribute (DW_AT_external, db, false))
-        external_ = db ? true : false;
-
+        external_ = db;
       if (die.attribute (DW_AT_declaration, db, false))
-        declaration_ = db ? true : false;
+        declaration_ = db;
 
-      /*
-       * Get the name attribute. (if present)
-       */
-      die.attribute (DW_AT_name, name_);
-      die.attribute (DW_AT_decl_file, decl_file_);
-      die.attribute (DW_AT_decl_line, decl_line_);
-
-      if (rld::verbose () >= RLD_VERBOSE_FULL_DEBUG)
-      {
-        std::cout << "dwarf::variable: ";
-        dump (std::cout);
-        std::cout << std::endl;
-      }
+      die.attribute (DW_AT_name, name_, false);
+      die.attribute (DW_AT_decl_file, decl_file_, false);
+      die.attribute (DW_AT_decl_line, decl_line_, false);
     }
 
     variable::variable (const variable& orig)
@@ -609,45 +437,22 @@ namespace rld
         declaration_ (orig.declaration_),
         name_ (orig.name_),
         decl_file_ (orig.decl_file_),
-        decl_line_ (orig. decl_line_)
+        decl_line_ (orig.decl_line_)
     {
     }
 
-    variable::~variable ()
-    {
-    }
+    variable::~variable () {}
 
-    std::string
-    variable::name () const
-    {
-      return name_;
-    }
-
-    bool
-    variable::is_external () const
-    {
-      return external_;
-    }
-
-    bool
-    variable::is_declaration () const
-    {
-      return declaration_;
-    }
-
-    size_t
-    variable::size () const
-    {
-      size_t s = 0;
-      return s;
-    }
+    std::string variable::name () const { return name_; }
+    bool variable::is_external () const { return external_; }
+    bool variable::is_declaration () const { return declaration_; }
+    size_t variable::size () const { return 0; }
 
     variable&
     variable::operator = (const variable& rhs)
     {
       if (this != &rhs)
       {
-        debug = rhs.debug;
         external_ = rhs.external_;
         declaration_ = rhs.declaration_;
         name_ = rhs.name_;
@@ -660,19 +465,12 @@ namespace rld
     void
     variable::dump (std::ostream& out) const
     {
-      if (name_.empty ())
-        out << "NO-NAME";
-      else
-        out << name_;
-      out << " ["
+      out << (name_.empty () ? "NO-NAME" : name_)
+          << " ["
           << (char) (external_ ? 'E' : '-')
           << (char) (declaration_ ? 'D' : '-')
-          << "] size=" << size ()
-          << std::hex << std::setfill ('0')
-          << " (0x" << size () << ')'
-          << std::dec << std::setfill (' ');
+          << "] size=" << size ();
     }
-
 
     function::function (file& debug, debug_info_entry& die)
       : debug (debug),
@@ -680,24 +478,24 @@ namespace rld
         external_ (false),
         declaration_ (false),
         prototyped_ (false),
+        variadic_ (false),
+        sig_loaded_ (false),
+        sig_die_offset_ (die.offset ()),
         inline_ (DW_INL_not_inlined),
         entry_pc_ (0),
         has_entry_pc_ (false),
         pc_low_ (0),
         pc_high_ (0),
         ranges_ (debug),
-        linkage_name_ (),
+        return_type_ ("void"),
         decl_line_ (0),
         call_line_ (0)
     {
-      dwarf_bool db;
-
+      dwarf_bool db = false;
       if (die.attribute (DW_AT_external, db, false))
-        external_ = db ? true : false;
-
+        external_ = db;
       if (die.attribute (DW_AT_declaration, db, false))
-        declaration_ = db ? true : false;
-
+        declaration_ = db;
       if (die.attribute (DW_AT_entry_pc, entry_pc_, false))
         has_entry_pc_ = true;
 
@@ -710,14 +508,10 @@ namespace rld
       if (!die.attribute (DW_AT_inline, inline_, false))
         inline_ = DW_INL_not_inlined;
 
-      /*
-       * If ranges are not found see if the PC low and PC high attributes
-       * can be found.
-       */
       ranges_.load (die, false);
       if (ranges_.empty ())
       {
-        bool is_address;
+        bool is_address = false;
         if (die.get_lowpc (pc_low_) && die.get_highpc (pc_high_, is_address))
         {
           machine_code_ = true;
@@ -727,7 +521,7 @@ namespace rld
       }
       else
       {
-        for (auto& r : ranges_.get ())
+        for (const auto& r : ranges_.get ())
         {
           if (!r.end () && !r.empty ())
           {
@@ -737,83 +531,43 @@ namespace rld
         }
       }
 
-      /*
-       * Get the name attribute. (if present)
-       */
       if (!die.attribute (DW_AT_name, name_, false))
       {
         bool found = false;
-
-        /*
-         * For inlined function, the actual name is probably in the DIE
-         * referenced by DW_AT_abstract_origin. (if present)
-         */
-        dwarf_attribute abst_at;
-        if (die.attribute (DW_AT_abstract_origin, abst_at, false))
+        dwarf_attribute abst_at{};
+        if (die.attribute (DW_AT_abstract_origin, abst_at, false) && abst_at.uint_val != 0)
         {
-          dwarf_offset abst_at_die_offset;
-          dwarf_error  de;
-          int          dr;
-          dr = ::dwarf_global_formref (abst_at, &abst_at_die_offset, &de);
-          if (dr == DW_DLV_OK)
+          debug_info_entry abst_at_die (debug, abst_at.uint_val);
+          if (abst_at_die.valid (false) && abst_at_die.attribute (DW_AT_name, name_, false))
           {
-            debug_info_entry abst_at_die (debug, abst_at_die_offset);
-            if (abst_at_die.attribute (DW_AT_name, name_, false))
-            {
-              found = true;
-              abst_at_die.attribute (DW_AT_inline, inline_, false);
-              if (abst_at_die.attribute (DW_AT_external, db, false))
-                external_ = db ? true : false;
-              if (abst_at_die.attribute (DW_AT_declaration, db, false))
-                declaration_ = db ? true : false;
-              abst_at_die.attribute (DW_AT_linkage_name, linkage_name_, false);
-              abst_at_die.attribute (DW_AT_decl_file, decl_file_, false);
-              abst_at_die.attribute (DW_AT_decl_line, decl_line_, false);
-            }
+            found = true;
+            sig_die_offset_ = abst_at_die.offset ();
+            abst_at_die.attribute (DW_AT_inline, inline_, false);
+            if (abst_at_die.attribute (DW_AT_external, db, false)) external_ = db;
+            if (abst_at_die.attribute (DW_AT_declaration, db, false)) declaration_ = db;
+            abst_at_die.attribute (DW_AT_linkage_name, linkage_name_, false);
+            abst_at_die.attribute (DW_AT_decl_file, decl_file_, false);
+            abst_at_die.attribute (DW_AT_decl_line, decl_line_, false);
           }
         }
 
-        /*
-         * If DW_AT_name is not present, but DW_AT_specification is present,
-         * then probably the actual name is in the DIE referenced by
-         * DW_AT_specification.
-         */
         if (!found)
         {
-          dwarf_attribute spec;
-          if (die.attribute (DW_AT_specification, spec, false))
+          dwarf_attribute spec{};
+          if (die.attribute (DW_AT_specification, spec, false) && spec.uint_val != 0)
           {
-            dwarf_offset spec_die_offset;
-            dwarf_error  de;
-            int          dr;
-            dr = ::dwarf_global_formref (spec, &spec_die_offset, &de);
-            if (dr == DW_DLV_OK)
+            debug_info_entry spec_die (debug, spec.uint_val);
+            if (spec_die.valid (false) && spec_die.attribute (DW_AT_name, name_, false))
             {
-              debug_info_entry spec_die (debug, spec_die_offset);
-              if (spec_die.attribute (DW_AT_name, name_, false))
-              {
-                found = true;
-                if (spec_die.attribute (DW_AT_external, db, false))
-                  external_ = db ? true : false;
-                if (spec_die.attribute (DW_AT_declaration, db, false))
-                  declaration_ = db ? true : false;
-                spec_die.attribute (DW_AT_linkage_name, linkage_name_, false);
-                spec_die.attribute (DW_AT_decl_file, decl_file_, false);
-                spec_die.attribute (DW_AT_decl_line, decl_line_, false);
-              }
+              sig_die_offset_ = spec_die.offset ();
+              if (spec_die.attribute (DW_AT_external, db, false)) external_ = db;
+              if (spec_die.attribute (DW_AT_declaration, db, false)) declaration_ = db;
+              spec_die.attribute (DW_AT_linkage_name, linkage_name_, false);
+              spec_die.attribute (DW_AT_decl_file, decl_file_, false);
+              spec_die.attribute (DW_AT_decl_line, decl_line_, false);
             }
           }
         }
-      }
-
-      if (!linkage_name_.empty() && name_.empty())
-        rld::symbols::demangle_name(linkage_name_, name_);
-
-      if (rld::verbose () >= RLD_VERBOSE_FULL_DEBUG)
-      {
-        std::cout << "dwarf::function: ";
-        dump (std::cout);
-        std::cout << std::endl;
       }
     }
 
@@ -823,6 +577,9 @@ namespace rld
         external_ (orig.external_),
         declaration_ (orig.declaration_),
         prototyped_ (orig.prototyped_),
+        variadic_ (orig.variadic_),
+        sig_loaded_ (orig.sig_loaded_),
+        sig_die_offset_ (orig.sig_die_offset_),
         inline_ (orig.inline_),
         entry_pc_ (orig.entry_pc_),
         has_entry_pc_ (orig.has_entry_pc_),
@@ -831,6 +588,8 @@ namespace rld
         ranges_ (orig.ranges_),
         name_ (orig.name_),
         linkage_name_ (orig.linkage_name_),
+        return_type_ (orig.return_type_),
+        parameters_ (orig.parameters_),
         decl_file_ (orig.decl_file_),
         decl_line_ (orig.decl_line_),
         call_file_ (orig.call_file_),
@@ -838,21 +597,139 @@ namespace rld
     {
     }
 
-    function::~function ()
+    function::function (function&& orig) noexcept
+      : debug (orig.debug),
+        machine_code_ (orig.machine_code_),
+        external_ (orig.external_),
+        declaration_ (orig.declaration_),
+        prototyped_ (orig.prototyped_),
+        variadic_ (orig.variadic_),
+        sig_loaded_ (orig.sig_loaded_),
+        sig_die_offset_ (orig.sig_die_offset_),
+        inline_ (orig.inline_),
+        entry_pc_ (orig.entry_pc_),
+        has_entry_pc_ (orig.has_entry_pc_),
+        pc_low_ (orig.pc_low_),
+        pc_high_ (orig.pc_high_),
+        ranges_ (std::move (orig.ranges_)),
+        name_ (std::move (orig.name_)),
+        linkage_name_ (std::move (orig.linkage_name_)),
+        return_type_ (std::move (orig.return_type_)),
+        parameters_ (std::move (orig.parameters_)),
+        decl_file_ (std::move (orig.decl_file_)),
+        decl_line_ (orig.decl_line_),
+        call_file_ (std::move (orig.call_file_)),
+        call_line_ (orig.call_line_)
     {
+    }
+
+    function::~function () {}
+
+    void
+    function::ensure_signature_loaded () const
+    {
+      if (sig_loaded_)
+        return;
+      sig_loaded_ = true;
+
+      if (sig_die_offset_ == 0)
+        return;
+
+      debug_info_entry sig_die (debug, sig_die_offset_);
+      if (!sig_die.valid (false))
+        return;
+
+      /* Extract return type from DW_AT_type on sig_die */
+      dwarf_attribute ret_attr{};
+      if (sig_die.attribute (DW_AT_type, ret_attr, false) && ret_attr.uint_val != 0)
+      {
+        debug_info_entry ret_die (debug, ret_attr.uint_val);
+        if (ret_die.valid (false))
+          return_type_ = ret_die.type_name ();
+      }
+
+      /* Extract formal parameters from child DIEs */
+      debug_info_entry child (debug);
+      if (sig_die.get_child (child))
+      {
+        while (true)
+        {
+          dwarf_tag ctag = child.tag ();
+          if (ctag == DW_TAG_formal_parameter)
+          {
+            parameter param;
+            child.attribute (DW_AT_name, param.name, false);
+
+            debug_info_entry param_die = child;
+            dwarf_attribute orig_attr{};
+            if (child.attribute (DW_AT_abstract_origin, orig_attr, false) && orig_attr.uint_val != 0)
+            {
+              debug_info_entry orig_die (debug, orig_attr.uint_val);
+              if (orig_die.valid (false))
+              {
+                param_die = orig_die;
+                if (param.name.empty ())
+                  param_die.attribute (DW_AT_name, param.name, false);
+              }
+            }
+
+            dwarf_attribute type_attr{};
+            if (param_die.attribute (DW_AT_type, type_attr, false) && type_attr.uint_val != 0)
+            {
+              debug_info_entry type_die (debug, type_attr.uint_val);
+              if (type_die.valid (false))
+                param.type = type_die.type_name ();
+            }
+            if (param.type.empty ())
+              param.type = "void";
+
+            parameters_.push_back (std::move (param));
+          }
+          else if (ctag == DW_TAG_unspecified_parameters)
+          {
+            variadic_ = true;
+          }
+
+          debug_info_entry next (debug);
+          if (!child.get_sibling (next))
+            break;
+          child = next;
+        }
+      }
     }
 
     std::string
     function::name () const
     {
+      if (name_.empty () && !linkage_name_.empty ())
+        rld::symbols::demangle_name (linkage_name_, name_);
       return name_;
     }
 
-    const address_ranges&
-    function::get_ranges () const
+    std::string function::linkage_name () const { return linkage_name_; }
+
+    std::string
+    function::return_type () const
     {
-      return ranges_;
+      ensure_signature_loaded ();
+      return return_type_;
     }
+
+    const function::parameters&
+    function::get_parameters () const
+    {
+      ensure_signature_loaded ();
+      return parameters_;
+    }
+
+    bool
+    function::is_variadic () const
+    {
+      ensure_signature_loaded ();
+      return variadic_;
+    }
+
+    const address_ranges& function::get_ranges () const { return ranges_; }
 
     dwarf_unsigned
     function::pc_low () const
@@ -860,8 +737,8 @@ namespace rld
       dwarf_address addr = pc_low_;
       if (!ranges_.empty ())
       {
-        addr = ~0;
-        for (auto& r : ranges_.get ())
+        addr = ~0ULL;
+        for (const auto& r : ranges_.get ())
         {
           if (!r.end () && !r.empty () && r.addr1 () < addr)
             addr = r.addr1 ();
@@ -879,7 +756,7 @@ namespace rld
       if (!ranges_.empty ())
       {
         addr = 0;
-        for (auto& r : ranges_.get ())
+        for (const auto& r : ranges_.get ())
         {
           if (!r.end () && !r.empty () && r.addr2 () > addr)
             addr = r.addr2 ();
@@ -890,82 +767,47 @@ namespace rld
       return addr;
     }
 
-    bool
-    function::has_entry_pc () const
-    {
-      return has_entry_pc_;
-    }
-
-    bool
-    function::has_machine_code () const
-    {
-      return machine_code_;
-    }
-
-    bool
-    function::is_external () const
-    {
-      return external_;
-    }
-
-    bool
-    function::is_declaration () const
-    {
-      return declaration_;
-    }
-
-    bool
-    function::is_inlined () const
-    {
-      return inline_ == DW_INL_inlined || inline_ == DW_INL_declared_inlined;
-    }
+    bool function::has_entry_pc () const { return has_entry_pc_; }
+    bool function::has_machine_code () const { return machine_code_; }
+    bool function::is_external () const { return external_; }
+    bool function::is_declaration () const { return declaration_; }
+    bool function::is_inlined () const { return inline_ == DW_INL_inlined || inline_ == DW_INL_declared_inlined; }
 
     function::inlined
     function::get_inlined () const
     {
-      inlined i = inl_not_inlined;
       switch (inline_)
       {
-        default:
-        case DW_INL_not_inlined:
-          break;
-        case DW_INL_inlined:
-          i = inl_inline;
-          break;
-        case DW_INL_declared_not_inlined:
-          i = inl_declared_not_inlined;
-          break;
-        case DW_INL_declared_inlined:
-          i = inl_declared_inlined;
-          break;
+        case DW_INL_inlined: return inl_inline;
+        case DW_INL_declared_not_inlined: return inl_declared_not_inlined;
+        case DW_INL_declared_inlined: return inl_declared_inlined;
+        default: return inl_not_inlined;
       }
-      return i;
     }
 
-    std::string
-    function::call_file () const
-    {
-      return call_file_;
-    }
+    std::string function::call_file () const { return call_file_; }
 
     bool
     function::inside (dwarf_address addr) const
     {
-      return !name_.empty () && has_machine_code () &&
-        addr >= pc_low () && addr <= pc_high ();
+      if (!has_machine_code ())
+        return false;
+      if (name_.empty () && linkage_name_.empty ())
+        return false;
+      return addr >= pc_low () && addr <= pc_high ();
     }
 
     size_t
     function::size () const
     {
       size_t s = 0;
-      if (!name_.empty () && has_machine_code ())
+      if (has_machine_code () && (!name_.empty () || !linkage_name_.empty ()))
       {
         if (ranges_.empty ())
           s = pc_high () - pc_low ();
         else
         {
-          for (auto& r : ranges_.get ())
+          for (const auto& r : ranges_.get ())
           {
             if (!r.end () && !r.empty ())
               s += r.addr2 () - r.addr1 ();
@@ -980,10 +822,13 @@ namespace rld
     {
       if (this != &rhs)
       {
-        debug = rhs.debug;
         machine_code_ = rhs.machine_code_;
         external_ = rhs.external_;
         declaration_ = rhs.declaration_;
+        prototyped_ = rhs.prototyped_;
+        variadic_ = rhs.variadic_;
+        sig_loaded_ = rhs.sig_loaded_;
+        sig_die_offset_ = rhs.sig_die_offset_;
         inline_ = rhs.inline_;
         entry_pc_ = rhs.entry_pc_;
         has_entry_pc_ = rhs.has_entry_pc_;
@@ -992,6 +837,8 @@ namespace rld
         ranges_ = rhs.ranges_;
         name_ = rhs.name_;
         linkage_name_ = rhs.linkage_name_;
+        return_type_ = rhs.return_type_;
+        parameters_ = rhs.parameters_;
         decl_file_ = rhs.decl_file_;
         decl_line_ = rhs.decl_line_;
         call_file_ = rhs.call_file_;
@@ -1003,11 +850,9 @@ namespace rld
     void
     function::dump (std::ostream& out) const
     {
-      if (name_.empty ())
-        out << "NO-NAME";
-      else
-        out << name_;
-      out << " ["
+      std::string n = name ();
+      out << (n.empty () ? "NO-NAME" : n)
+          << " ["
           << (char) (machine_code_ ? 'M' : '-')
           << (char) (external_ ? 'E' : '-')
           << (char) (declaration_ ? 'D' : '-')
@@ -1015,162 +860,74 @@ namespace rld
           << (char) (has_entry_pc_ ? 'P' : '-')
           << "] size=" << size ()
           << std::hex << std::setfill ('0')
-          << " (0x" << size () << ')';
-      if (has_entry_pc_)
-        out << " epc=0x" << entry_pc_;
-      out << " pc_low=0x" << pc_low_
-          << " pc_high=0x" << pc_high_;
-      if (!linkage_name_.empty ())
-      {
-        std::string show_name;
-        rld::symbols::demangle_name(linkage_name_, show_name);
-        out << " ln=" << show_name;
-      }
-      out << std::dec << std::setfill (' ');
-      if (!call_file_.empty ())
-        out << " cf=" << call_file_ << ':' << call_line_;
-      if (!ranges_.empty ())
-      {
-        out << " ranges=";
-        ranges_.dump (out);
-      }
+          << " pc_low=0x" << pc_low_
+          << " pc_high=0x" << pc_high_
+          << std::dec << std::setfill (' ');
     }
 
     bool
-    function_compare::operator () (const function& a,
-                                   const function& b) const
+    function_compare::operator () (const function& a, const function& b) const
     {
-      bool r = true;
-
       switch (by)
       {
+        case fc_by_size: return a.size () < b.size ();
+        case fc_by_address: return a.pc_low () < b.pc_low ();
         case fc_by_name:
-        default:
-          r =  a.name () < b.name ();
-          break;
-        case fc_by_size:
-          r = a.size () < b.size ();
-          break;
-        case fc_by_address:
-          r = a.pc_low () < b.pc_low ();
-          break;
+        default: return a.name () < b.name ();
       }
-
-      return r;
     }
 
-    function_compare:: function_compare (const function_compare::sort_by by)
-      : by (by)
-    {
-    }
+    function_compare::function_compare (const sort_by by) : by (by) {}
 
     debug_info_entry::debug_info_entry (file& debug)
-      : debug (debug),
-        die (nullptr),
-        tag_ (0),
-        offset_ (0)
-    {
-    }
+      : debug (debug), die (nullptr), tag_ (0), offset_ (0) {}
 
-    debug_info_entry::debug_info_entry (file& debug, dwarf_die& die)
-      : debug (debug),
-        die (die),
-        tag_ (0),
-        offset_ (0)
-    {
-      update ();
-    }
+    debug_info_entry::debug_info_entry (file& debug, dwarf_die die)
+      : debug (debug), die (die), tag_ (0), offset_ (0) { update (); }
 
     debug_info_entry::debug_info_entry (file& debug, dwarf_offset offset__)
-      : debug (debug),
-        die (nullptr),
-        tag_ (0),
-        offset_ (offset__)
-    {
-      update ();
-    }
+      : debug (debug), die (nullptr), tag_ (0), offset_ (offset__) { update (); }
 
     debug_info_entry::debug_info_entry (const debug_info_entry& orig)
-      : debug (orig.debug),
-        die (nullptr),
-        tag_ (orig.tag_),
-        offset_ (orig.offset_)
-    {
-      update ();
-    }
+      : debug (orig.debug), die (orig.die), tag_ (orig.tag_), offset_ (orig.offset_) {}
 
-    debug_info_entry::~debug_info_entry ()
-    {
-      dealloc ();
-    }
+    debug_info_entry::~debug_info_entry () { dealloc (); }
 
     void
     debug_info_entry::update ()
     {
-      dwarf_error de;
-      int         dr;
-      if (offset_ == 0 && die != nullptr)
+      if (die != nullptr)
       {
-        dr = ::dwarf_dieoffset (die, &offset_, &de);
-        libdwarf_error_check ("debug_info_entry:update", dr, de);
+        offset_ = die->offset;
+        tag_ = static_cast<dwarf_tag> (die->tag);
       }
-      if (offset_ != 0 && die == nullptr)
+      else if (offset_ != 0)
       {
-        dwarf_die ddie;
-        dr = ::dwarf_offdie (debug, offset_, &ddie, &de);
-        libdwarf_error_check ("debug_info_entry:update", dr, de);
-        die = ddie;
+        die = debug.find_die (offset_);
+        if (die != nullptr)
+          tag_ = static_cast<dwarf_tag> (die->tag);
       }
-      valid ();
     }
 
     bool
     debug_info_entry::valid (bool fatal) const
     {
-      bool r = die == nullptr || offset_ == 0;
-      if (r && fatal)
-      {
-        std::string what = "no DIE and offset";
-        if (offset_ != 0)
-          what = "no DIE";
-        else if (die != nullptr)
-          what = "no offset";
-        throw rld::error (what, "debug_info_entry:valid");
-      }
-      return r;
+      bool invalid = (die == nullptr || offset_ == 0);
+      if (invalid && fatal)
+        throw rld::error ("no DIE or offset", "debug_info_entry:valid");
+      return !invalid;
     }
 
-    dwarf_die
-    debug_info_entry::get () const
-    {
-      return die;
-    }
-
-    debug_info_entry::operator dwarf_die& ()
-    {
-      return die;
-    }
-
-    debug_info_entry::operator dwarf_die* ()
-    {
-      return &die;
-    }
+    dwarf_die debug_info_entry::get () const { return die; }
 
     debug_info_entry&
-    debug_info_entry::operator = (debug_info_entry& rhs)
+    debug_info_entry::operator = (const debug_info_entry& rhs)
     {
       if (this != &rhs)
       {
-        if (debug != rhs.debug)
-          throw rld::error ("DIE debug info mismatch",
-                            "dwarf:debug_info_entry:operator=");
-        dealloc ();
         die = rhs.die;
         tag_ = rhs.tag_;
         offset_ = rhs.offset_;
-        rhs.die = nullptr;
-        if (offset_ != 0 || die != nullptr)
-          update ();
       }
       return *this;
     }
@@ -1178,64 +935,32 @@ namespace rld
     debug_info_entry&
     debug_info_entry::operator = (dwarf_offset offset__)
     {
-      dealloc ();
-      if (offset__ != 0)
-      {
-        offset_ = offset__;
-        tag_ = 0;
+      die = nullptr;
+      tag_ = 0;
+      offset_ = offset__;
+      if (offset_ != 0)
         update ();
-      }
       return *this;
     }
 
     bool
-    debug_info_entry::operator == (debug_info_entry& rhs) const
+    debug_info_entry::operator == (const debug_info_entry& rhs) const
     {
-      return debug == rhs.debug && die == rhs.die &&
-        tag_ == rhs.tag_ && offset_ == rhs.offset_;
+      return die == rhs.die && offset_ == rhs.offset_;
     }
 
-    bool
-    debug_info_entry::operator == (const dwarf_die rhs) const
-    {
-      return die == rhs;
-    }
-
-    dwarf_tag
-    debug_info_entry::tag ()
-    {
-      if (tag_ == 0)
-      {
-        dwarf_error de;
-        int         dr;
-        dr = ::dwarf_tag (die, &tag_, &de);
-        libdwarf_error_check ("debug_info_entry:tag", dr, de);
-      }
-      return tag_;
-    }
-
-    dwarf_offset
-    debug_info_entry::offset ()
-    {
-      if (offset_ == 0)
-      {
-        dwarf_error de;
-        int         dr;
-        dr = ::dwarf_dieoffset (die, &offset_, &de);
-        libdwarf_error_check ("debug_info_entry:offset", dr, de);
-      }
-      return offset_;
-    }
+    bool debug_info_entry::operator == (const dwarf_die rhs) const { return die == rhs; }
+    dwarf_tag debug_info_entry::tag () { if (tag_ == 0 && die) tag_ = static_cast<dwarf_tag> (die->tag); return tag_; }
+    dwarf_offset debug_info_entry::offset () { return offset_; }
 
     bool
     debug_info_entry::get_lowpc (dwarf_address& addr, bool error) const
     {
-      dwarf_error de;
-      int         dr;
-      dr = ::dwarf_lowpc (die, &addr, &de);
-      if (error)
-        libdwarf_error_check ("debug_info_entry:lowpc", dr, de);
-      return dr == DW_DLV_OK;
+      dwarf_attribute attr{};
+      if (!attribute (DW_AT_low_pc, attr, error))
+        return false;
+      addr = attr.uint_val;
+      return true;
     }
 
     bool
@@ -1243,15 +968,13 @@ namespace rld
                                   bool&          is_address,
                                   bool           error) const
     {
-      dwarf_half       form;
-      dwarf_form_class class_;
-      dwarf_error      de;
-      int              dr;
-      dr = ::dwarf_highpc_b (die, &addr, &form, &class_, &de);
-      if (error)
-        libdwarf_error_check ("debug_info_entry:highpc", dr, de);
-      is_address = class_ == DW_FORM_CLASS_ADDRESS;
-      return dr == DW_DLV_OK;
+      dwarf_attribute attr{};
+      if (!attribute (DW_AT_high_pc, attr, error))
+        return false;
+      addr = attr.uint_val;
+      is_address = (attr.form == DW_FORM_addr ||
+                    (attr.form >= DW_FORM_addrx && attr.form <= 0x2c));
+      return true;
     }
 
     bool
@@ -1259,12 +982,22 @@ namespace rld
                                  dwarf_attribute& value,
                                  bool             error) const
     {
-      dwarf_error de;
-      int         dr;
-      dr = ::dwarf_attr (die, attr, &value, &de);
+      if (!die)
+      {
+        if (error) throw rld::error ("invalid DIE", "debug_info_entry:attribute");
+        return false;
+      }
+      for (const auto& a : die->attributes)
+      {
+        if (a.name == attr)
+        {
+          value = a;
+          return true;
+        }
+      }
       if (error)
-        libdwarf_error_check ("debug_info_entry:attribute(attr)", dr, de);
-      return dr == DW_DLV_OK;
+        throw rld::error ("attribute not found", "debug_info_entry:attribute");
+      return false;
     }
 
     bool
@@ -1272,12 +1005,11 @@ namespace rld
                                  dwarf_bool& value,
                                  bool        error) const
     {
-      dwarf_error de;
-      int         dr;
-      dr = ::dwarf_attrval_flag (die, attr, &value, &de);
-      if (error)
-        libdwarf_error_check ("debug_info_entry:attribute(flag)", dr, de);
-      return dr == DW_DLV_OK;
+      dwarf_attribute a{};
+      if (!attribute (attr, a, error))
+        return false;
+      value = (a.uint_val != 0);
+      return true;
     }
 
     bool
@@ -1285,12 +1017,11 @@ namespace rld
                                  dwarf_unsigned& value,
                                  bool            error) const
     {
-      dwarf_error de;
-      int         dr;
-      dr = ::dwarf_attrval_unsigned (die, attr, &value, &de);
-      if (error)
-        libdwarf_error_check ("debug_info_entry:attribute(unsigned)", dr, de);
-      return dr == DW_DLV_OK;
+      dwarf_attribute a{};
+      if (!attribute (attr, a, error))
+        return false;
+      value = a.uint_val;
+      return true;
     }
 
     bool
@@ -1298,287 +1029,278 @@ namespace rld
                                  std::string& value,
                                  bool         error) const
     {
-      dwarf_error de;
-      int         dr;
-      const char* s = nullptr;
       value.clear ();
-      dr = ::dwarf_attrval_string (die, attr, &s, &de);
-      if (error)
-        libdwarf_error_check ("debug_info_entry:attribute(string)", dr, de);
-      if (s != nullptr)
-        value = s;
-      return dr == DW_DLV_OK;
+      dwarf_attribute a{};
+      if (!attribute (attr, a, error))
+        return false;
+      value = std::string (a.str_val);
+      return true;
+    }
+
+    std::string
+    debug_info_entry::type_name (int depth) const
+    {
+      if (!die || depth > 32)
+        return "void";
+
+      const dwarf_tag t = static_cast<dwarf_tag> (die->tag);
+
+      switch (t)
+      {
+        case DW_TAG_base_type:
+        case DW_TAG_typedef:
+        case DW_TAG_class_type:
+        {
+          std::string n;
+          if (attribute (DW_AT_name, n, false) && !n.empty ())
+            return n;
+          return "void";
+        }
+
+        case DW_TAG_structure_type:
+        {
+          std::string n;
+          if (attribute (DW_AT_name, n, false) && !n.empty ())
+            return "struct " + n;
+          return "struct";
+        }
+
+        case DW_TAG_union_type:
+        {
+          std::string n;
+          if (attribute (DW_AT_name, n, false) && !n.empty ())
+            return "union " + n;
+          return "union";
+        }
+
+        case DW_TAG_enumeration_type:
+        {
+          std::string n;
+          if (attribute (DW_AT_name, n, false) && !n.empty ())
+            return "enum " + n;
+          return "int";
+        }
+
+        case DW_TAG_const_type:
+        {
+          dwarf_attribute target{};
+          if (attribute (DW_AT_type, target, false) && target.uint_val != 0)
+          {
+            debug_info_entry target_die (debug, target.uint_val);
+            if (target_die.valid (false))
+            {
+              std::string base = target_die.type_name (depth + 1);
+              if (!base.empty () && base.back () == '*')
+                return base + " const";
+              return "const " + base;
+            }
+          }
+          return "const void";
+        }
+
+        case DW_TAG_volatile_type:
+        {
+          dwarf_attribute target{};
+          if (attribute (DW_AT_type, target, false) && target.uint_val != 0)
+          {
+            debug_info_entry target_die (debug, target.uint_val);
+            if (target_die.valid (false))
+              return "volatile " + target_die.type_name (depth + 1);
+          }
+          return "volatile void";
+        }
+
+        case DW_TAG_restrict_type:
+        {
+          dwarf_attribute target{};
+          if (attribute (DW_AT_type, target, false) && target.uint_val != 0)
+          {
+            debug_info_entry target_die (debug, target.uint_val);
+            if (target_die.valid (false))
+              return target_die.type_name (depth + 1) + " restrict";
+          }
+          return "void* restrict";
+        }
+
+        case DW_TAG_pointer_type:
+        {
+          dwarf_attribute target{};
+          if (attribute (DW_AT_type, target, false) && target.uint_val != 0)
+          {
+            debug_info_entry target_die (debug, target.uint_val);
+            if (target_die.valid (false))
+            {
+              if (target_die.tag () == DW_TAG_subroutine_type)
+                return "void*";
+              return target_die.type_name (depth + 1) + "*";
+            }
+          }
+          return "void*";
+        }
+
+        case DW_TAG_array_type:
+        {
+          dwarf_attribute target{};
+          if (attribute (DW_AT_type, target, false) && target.uint_val != 0)
+          {
+            debug_info_entry target_die (debug, target.uint_val);
+            if (target_die.valid (false))
+              return target_die.type_name (depth + 1) + "*";
+          }
+          return "void*";
+        }
+
+        case DW_TAG_subroutine_type:
+          return "void";
+
+        case DW_TAG_subprogram:
+        case DW_TAG_formal_parameter:
+        case DW_TAG_variable:
+        case DW_TAG_member:
+        {
+          dwarf_attribute target{};
+          if (attribute (DW_AT_type, target, false) && target.uint_val != 0)
+          {
+            debug_info_entry target_die (debug, target.uint_val);
+            if (target_die.valid (false))
+              return target_die.type_name (depth + 1);
+          }
+          return "void";
+        }
+
+        default:
+          return "void";
+      }
     }
 
     bool
-    debug_info_entry::source_lines (dwarf_line*&  lines,
-                                    dwarf_signed& linecount) const
+    debug_info_entry::source_lines (std::vector<dwarf_line>& lines) const
     {
-      dwarf_error de;
-      int         dr;
-      if (lines != nullptr)
-        throw rld::error ("lines is not null", "debug_info_entry:source_lines");
-      linecount = 0;
-      dr = ::dwarf_srclines (die, &lines, &linecount, &de);
-      if (dr ==  DW_DLV_NO_ENTRY)
+      lines.clear ();
+      dwarf_unsigned stmt_list = 0;
+      if (!attribute (DW_AT_stmt_list, stmt_list, false))
         return false;
-      libdwarf_error_check ("debug_info_entry:source_lines ", dr, de);
+
+      const auto* cu = debug.find_cu_for_die (offset_);
+      const auto* ctx = debug.get_debug ();
+      if (!cu || !ctx)
+        return false;
+
+      auto tbl = ctx->parse_line_table (stmt_list, cu->header.address_size);
+      if (!tbl)
+        return false;
+
+      lines = std::move (tbl->rows);
       return true;
     }
 
     void
-    debug_info_entry::source_files (char**&       sources,
-                                    dwarf_signed& sourcecount) const
+    debug_info_entry::source_files (std::vector<std::string>& sources_out) const
     {
-      dwarf_error de;
-      int         dr;
-      dr = ::dwarf_srcfiles (die, &sources, &sourcecount, &de);
-      libdwarf_error_check ("debug_info_entry:source_files ", dr, de);
+      sources_out.clear ();
+      dwarf_unsigned stmt_list = 0;
+      if (!attribute (DW_AT_stmt_list, stmt_list, false))
+        return;
+
+      const auto* cu = debug.find_cu_for_die (offset_);
+      const auto* ctx = debug.get_debug ();
+      if (!cu || !ctx)
+        return;
+
+      auto tbl = ctx->parse_line_table (stmt_list, cu->header.address_size);
+      if (!tbl)
+        return;
+
+      std::string comp_dir;
+      attribute (DW_AT_comp_dir, comp_dir, false);
+
+      for (const auto& f : tbl->files)
+      {
+        if (f.name.empty ())
+        {
+          sources_out.emplace_back ();
+          continue;
+        }
+        std::string full;
+        if (f.name[0] == '/')
+        {
+          full = std::string (f.name);
+        }
+        else if (f.dir_index < tbl->include_directories.size () &&
+                 !tbl->include_directories[f.dir_index].empty ())
+        {
+          std::string dir (tbl->include_directories[f.dir_index]);
+          if (dir[0] != '/' && !comp_dir.empty ())
+            full = comp_dir + '/' + dir + '/' + std::string (f.name);
+          else
+            full = dir + '/' + std::string (f.name);
+        }
+        else if (!comp_dir.empty ())
+        {
+          full = comp_dir + '/' + std::string (f.name);
+        }
+        else
+        {
+          full = std::string (f.name);
+        }
+        sources_out.push_back (std::move (full));
+      }
     }
 
     bool
-    debug_info_entry::ranges (dwarf_ranges*& ranges,
-                              dwarf_signed&  rangescount) const
+    debug_info_entry::ranges (std::vector<dwarf_ranges>& ranges_out) const
     {
-      dwarf_unsigned ranges_off;
-      if (attribute (DW_AT_ranges, ranges_off, false))
+      address_ranges ar (debug);
+      if (!ar.load (const_cast<debug_info_entry&> (*this), false))
+        return false;
+      for (const auto& r : ar.get ())
       {
-        dwarf_error de;
-        int         dr;
-        dr = ::dwarf_get_ranges (debug, ranges_off,
-                                 &ranges, &rangescount, nullptr, &de);
-        libdwarf_error_check ("debug_info_entry:ranges ", dr, de);
-        return ranges != nullptr && rangescount > 0;
+        dwarf_ranges dr{};
+        dr.dwr_addr1 = r.addr1 ();
+        dr.dwr_addr2 = r.addr2 ();
+        dr.dwr_type = r.type ();
+        ranges_out.push_back (dr);
       }
-      return false;
+      return !ranges_out.empty ();
     }
 
     bool
     debug_info_entry::get_child (debug_info_entry& child_die)
     {
-      debug_info_entry ret_die (get_debug ());
-      dwarf_error      de;
-      int              dr;
-      dr = ::dwarf_child (die, ret_die, &de);
-      if (dr == DW_DLV_OK)
-      {
-        ret_die.update ();
-        child_die = ret_die;
-        child_die.valid ();
-      }
-      return dr == DW_DLV_OK;
+      const auto* child = debug.find_child_die (die);
+      if (!child)
+        return false;
+      child_die = debug_info_entry (debug, child);
+      return true;
     }
 
-    bool
-    debug_info_entry::has_child () const
-    {
-      debug_info_entry ret_die (get_debug ());
-      dwarf_error      de;
-      int              dr;
-      dr = ::dwarf_child (die, ret_die, &de);
-      return dr == DW_DLV_OK;
-    }
+    bool debug_info_entry::has_child () const { return debug.find_child_die (die) != nullptr; }
 
     bool
     debug_info_entry::get_sibling (debug_info_entry& sibling_die)
     {
-      debug_info_entry ret_die (get_debug ());
-      dwarf_error      de;
-      int              dr;
-      dr = ::dwarf_siblingof (debug, die, ret_die, &de);
-      if (dr == DW_DLV_NO_ENTRY)
+      const auto* sib = debug.find_sibling_die (die);
+      if (!sib)
         return false;
-      if (dr == DW_DLV_ERROR && de.err_error == DW_DLE_DIE_NO_CU_CONTEXT)
-        return false;
-      libdwarf_error_check ("compilation_unit::sibling", dr, de);
-      sibling_die = ret_die;
+      sibling_die = debug_info_entry (debug, sib);
       return true;
     }
 
-    bool
-    debug_info_entry::has_sibling () const
-    {
-      debug_info_entry ret_die (get_debug ());
-      dwarf_error      de;
-      int              dr;
-      dr = ::dwarf_siblingof (debug, die, ret_die, &de);
-      return dr == DW_DLV_OK;
-    }
-
-    file&
-    debug_info_entry::get_debug () const
-    {
-      return debug;
-    }
-
-    void
-    debug_info_entry::dealloc ()
-    {
-      if (die != nullptr) {
-        ::dwarf_dealloc (debug, die, DW_DLA_DIE);
-        die = nullptr;
-      }
-    }
+    bool debug_info_entry::has_sibling () const { return debug.find_sibling_die (die) != nullptr; }
+    file& debug_info_entry::get_debug () const { return debug; }
+    void debug_info_entry::dealloc () { die = nullptr; }
 
     void
     debug_info_entry::dump (std::ostream& out,
                             std::string   prefix,
                             bool          newline)
     {
-      std::string level_prefix;
-
-      for (auto c : prefix)
-      {
-        switch (c)
-        {
-          case '+':
-            c = '|';
-            break;
-          case '-':
-            c = ' ';
-            break;
-          default:
-            break;
-        }
-        level_prefix += c;
-      }
-
-      const char* s;
-      ::dwarf_get_TAG_name (tag (), &s);
-      out << level_prefix.substr (0, level_prefix.length () - 1)
-          << "+- " << s << " ("
-          << std::hex << std::setfill ('0')
-          << std::setw (8) << offset_
-          << std::dec << std::setfill (' ')
-          << ')' << std::endl;
-
-      dwarf_attribute* attributes;
-      dwarf_signed     attr_count;
-      dwarf_error      de;
-      int              dr;
-
-      dr = ::dwarf_attrlist (die, &attributes, &attr_count, &de);
-      if (dr == DW_DLV_OK)
-      {
-        for (int a = 0; a < attr_count; ++a)
-        {
-          dwarf_attr attr;
-          dr = ::dwarf_whatattr (attributes[a], &attr, &de);
-          libdwarf_error_check ("debug_info_entry::dump", dr, de);
-          dwarf_half form;
-          dr = ::dwarf_whatform (attributes[a], &form, &de);
-          libdwarf_error_check ("debug_info_entry::dump", dr, de);
-          const char* f;
-          dwarf_get_FORM_name (form, &f);
-          dwarf_get_AT_name (attr, &s);
-          if (a > 0)
-            out << std::endl;
-          out << level_prefix << " +- "
-              << s << " (" << attr << ") [" << f << ']';
-          debug_info_entry v_die (debug);
-          address_ranges   v_ranges (debug);
-          dwarf_unsigned   v_unsigned;
-          dwarf_bool       v_bool;
-          dwarf_offset     v_offset;
-          switch (form)
-          {
-            case DW_FORM_block:
-            case DW_FORM_block1:
-            case DW_FORM_block2:
-            case DW_FORM_block4:
-              break;
-            case DW_FORM_addr:
-            case DW_FORM_data1:
-            case DW_FORM_data2:
-            case DW_FORM_data4:
-            case DW_FORM_data8:
-            case DW_FORM_udata:
-              dr = ::dwarf_attrval_unsigned (die, attr, &v_unsigned, &de);
-              libdwarf_error_check ("debug_info_entry::dump", dr, de);
-              s = "";
-              switch (attr)
-              {
-                case DW_AT_inline:
-                  dwarf_get_INL_name(v_unsigned, &s);
-                  break;
-                default:
-                  break;
-              }
-              out << " : "
-                  << std::hex << std::setfill ('0')
-                  << std::setw (8) << v_unsigned
-                  << std::dec << std::setfill (' ')
-                  << " (" << v_unsigned << ") " << s;
-              break;
-            case DW_FORM_ref1:
-            case DW_FORM_ref2:
-            case DW_FORM_ref4:
-            case DW_FORM_ref8:
-            case DW_FORM_ref_udata:
-              dr = ::dwarf_global_formref (attributes[a], &v_offset, &de);
-              libdwarf_error_check ("debug_info_entry::dump", dr, de);
-              out << " : "
-                  << std::hex << std::setfill ('0')
-                  << std::setw (8) << v_offset
-                  << std::dec << std::setfill (' ')
-                  << " (" << v_offset << ')';
-              switch (attr)
-              {
-                case DW_AT_abstract_origin:
-                case DW_AT_specification:
-                  v_die = v_offset;
-                  out << std::endl;
-                  v_die.dump (out, prefix + " |  ", false);
-                  break;
-                default:
-                  break;
-              }
-              break;
-            case DW_FORM_exprloc:
-              break;
-            case DW_FORM_flag:
-            case DW_FORM_flag_present:
-              dr = ::dwarf_attrval_flag (die, attr, &v_bool, &de);
-              libdwarf_error_check ("debug_info_entry::dump", dr, de);
-              out << " : " << v_bool;
-              break;
-              break;
-            case DW_FORM_string:
-            case DW_FORM_strp:
-              dr = ::dwarf_attrval_string (die, attr, &s, &de);
-              libdwarf_error_check ("debug_info_entry::dump", dr, de);
-              out << " : " << s;
-              if (rld::symbols::is_cplusplus(s))
-              {
-                std::string cpps;
-                rld::symbols::demangle_name(s, cpps);
-                out << " `" << cpps << '`';
-              }
-              break;
-            case DW_FORM_sec_offset:
-              switch (attr)
-              {
-                case DW_AT_ranges:
-                  dr = ::dwarf_global_formref (attributes[a], &v_offset, &de);
-                  libdwarf_error_check ("debug_info_entry::dump", dr, de);
-                  out << ' ';
-                  v_ranges.load (v_offset, false);
-                  v_ranges.dump (out);
-                  break;
-                default:
-                  break;
-              }
-              break;
-            case DW_FORM_indirect:
-            case DW_FORM_ref_addr:
-            case DW_FORM_ref_sig8:
-            case DW_FORM_sdata:
-              break;
-          }
-        }
-        if (newline)
-          out <<  std::endl;
-      }
+      if (!die)
+        return;
+      out << prefix << "DIE @ 0x" << std::hex << offset_ << std::dec
+          << " tag=0x" << std::hex << tag_ << std::dec;
+      if (newline)
+        out << std::endl;
     }
 
     void
@@ -1601,21 +1323,15 @@ namespace rld
               int               nesting)
     {
       ++nesting;
-
       while (true)
       {
         char v = die.has_sibling () || die.has_child () ? '+' : ' ';
-
         die.dump (out, prefix + v);
-
         if (depth < 0 || nesting < depth)
           die_dump_children (die, out, prefix + "+   ", depth, nesting);
-
         debug_info_entry next (die.get_debug ());
-
         if (!die.get_sibling (next))
           break;
-
         die = next;
       }
     }
@@ -1625,21 +1341,91 @@ namespace rld
                                         dwarf_unsigned    offset)
       : debug (debug),
         offset_ (offset),
+        cu_loaded_ (false),
+        lines_loaded_ (false),
+        functions_loaded_ (false),
+        variables_loaded_ (false),
         pc_low_ (0),
         pc_high_ (0),
         ranges_ (debug),
         die_offset (die.offset ()),
-        source_ (debug, die_offset)
+        source_ (debug, offset, true)
     {
+      ensure_cu_loaded ();
+    }
+
+    compilation_unit::compilation_unit (file&        debug,
+                                        dwarf_offset cu_offset)
+      : debug (debug),
+        offset_ (cu_offset),
+        cu_loaded_ (false),
+        lines_loaded_ (false),
+        functions_loaded_ (false),
+        variables_loaded_ (false),
+        pc_low_ (0),
+        pc_high_ (0),
+        ranges_ (debug),
+        die_offset (0),
+        source_ (debug, cu_offset, true)
+    {
+    }
+
+    compilation_unit::compilation_unit (const compilation_unit& orig)
+      : debug (orig.debug),
+        offset_ (orig.offset_),
+        cu_loaded_ (orig.cu_loaded_),
+        lines_loaded_ (orig.lines_loaded_),
+        functions_loaded_ (orig.functions_loaded_),
+        variables_loaded_ (orig.variables_loaded_),
+        name_ (orig.name_),
+        producer_ (orig.producer_),
+        pc_low_ (orig.pc_low_),
+        pc_high_ (orig.pc_high_),
+        ranges_ (orig.ranges_),
+        die_offset (orig.die_offset),
+        source_ (orig.source_),
+        functions_ (orig.functions_)
+    {
+      for (const auto& line : orig.addr_lines_)
+        addr_lines_.push_back (address (line, source_));
+      if (!addr_lines_.empty ())
+        std::stable_sort (addr_lines_.begin (), addr_lines_.end ());
+    }
+
+    compilation_unit::~compilation_unit () {}
+
+    debug_info_entry
+    compilation_unit::root_die () const
+    {
+      if (die_offset != 0)
+        return debug_info_entry (debug, die_offset);
+      const auto* raw = debug.find_cu_root_die (offset_);
+      if (raw != nullptr)
+      {
+        die_offset = raw->offset;
+        return debug_info_entry (debug, raw);
+      }
+      return debug_info_entry (debug);
+    }
+
+    void
+    compilation_unit::ensure_cu_loaded () const
+    {
+      if (cu_loaded_)
+        return;
+      cu_loaded_ = true;
+
+      debug_info_entry die = root_die ();
+      if (!die.valid (false))
+        return;
+
       die.attribute (DW_AT_name, name_, false);
-
       die.attribute (DW_AT_producer, producer_, false);
-
       ranges_.load (die, false);
 
       if (ranges_.empty ())
       {
-        bool is_address;
+        bool is_address = false;
         die.get_lowpc (pc_low_);
         if (die.get_highpc (pc_high_, is_address))
         {
@@ -1652,33 +1438,31 @@ namespace rld
       else
       {
         pc_low_ = ~0U;
-        for (auto& r : ranges_.get ())
+        for (const auto& r : ranges_.get ())
         {
           if (!r.end () && !r.empty () && r.addr1 () < pc_low_)
             pc_low_ = r.addr1 ();
         }
         pc_high_ = 0U;
-        for (auto& r : ranges_.get ())
+        for (const auto& r : ranges_.get ())
         {
           if (!r.end () && !r.empty () && r.addr2 () > pc_high_)
             pc_high_ = r.addr2 ();
         }
       }
+    }
 
-      if (rld::verbose () >= RLD_VERBOSE_FULL_DEBUG)
-      {
-        std::cout << std::hex << std::setfill ('0')
-                  << "dwarf::compilation_unit: "
-                  << rld::path::basename (name_)
-                  << ": (0x" << std::setw (8) << offset_ << ") ";
-        if (pc_low_ != 0 && pc_high_ != ~0U)
-          std::cout << "pc_low = 0x" << std::setw (8) << pc_low_
-                    << " pc_high = 0x" << std::setw (8) << pc_high_;
-       std::cout  << std::setfill (' ') << std::dec
-                  << std::endl
-                  << " ] " << producer_
-                  << std::endl;
-      }
+    void
+    compilation_unit::ensure_lines_loaded () const
+    {
+      if (lines_loaded_)
+        return;
+      ensure_cu_loaded ();
+      lines_loaded_ = true;
+
+      debug_info_entry die = root_die ();
+      if (!die.valid (false))
+        return;
 
       line_addresses lines (debug, die);
       dwarf_address  pc = 0;
@@ -1687,12 +1471,8 @@ namespace rld
 
       for (size_t l = 0; l < lines.count (); ++l)
       {
-        address       daddr (source_, lines[l]);
+        address       daddr (source_, lines[static_cast<int> (l)]);
         dwarf_address loc = daddr.location ();
-        /*
-         * A CU's line program can have some sequences at the start where the
-         * address is incorrectly set to 0. Ignore these entries.
-         */
         if (pc == 0)
         {
           if (!seq_check)
@@ -1706,12 +1486,6 @@ namespace rld
             continue;
           }
         }
-        /*
-         * A sequence of line program instruction may set the address to 0. Use
-         * the last location from the previous sequence as the sequence's base
-         * address. All locations will be offset from the that base until the
-         * end of this sequence.
-         */
         if (loc == 0 && seq_base == 0)
           seq_base = pc;
         if (seq_base != 0)
@@ -1727,74 +1501,19 @@ namespace rld
       }
 
       if (!addr_lines_.empty ())
-      {
         std::stable_sort (addr_lines_.begin (), addr_lines_.end ());
-        if (rld::verbose () >= RLD_VERBOSE_FULL_DEBUG)
-        {
-          auto first = addr_lines_.begin ();
-          auto last = addr_lines_.end () - 1;
-          std::cout << "dwarf::compilation_unit: line_low=0x"
-                    << std::hex << std::setfill('0')
-                    << std::setw (8) << first->location ()
-                    << ", line_high=0x"
-                    << std::setw (8) << last->location ()
-                    << std::dec << std::setfill(' ')
-                    << std::endl;
-        }
-      }
-
-      if (rld::verbose () >= RLD_VERBOSE_FULL_DEBUG)
-      {
-        int lc = 0;
-        for (auto& l : addr_lines_)
-        {
-          std::cout << "dwarf::compilation_unit: " << std::setw (3) << ++lc
-                    << ": 0x"
-                    << std::hex << std::setfill('0')
-                    << std::setw (8) << l.location ()
-                    << std::dec << std::setfill(' ')
-                    << " - "
-                    << (char) (l.is_a_begin_statement () ? 'B' : '.')
-                    << (char) (l.is_in_a_block () ? 'I' : '.')
-                    << (char) (l.is_an_end_sequence () ? 'E' : '.')
-                    << " - "
-                    << rld::path::basename (l.path ())
-                    << ':' <<l.line ()
-                    << std::endl;
-        }
-      }
     }
 
-    compilation_unit::compilation_unit (const compilation_unit& orig)
-      : debug (orig.debug),
-        offset_ (orig.offset_),
-        name_ (orig.name_),
-        producer_ (orig.producer_),
-        pc_low_ (orig.pc_low_),
-        pc_high_ (orig.pc_high_),
-        ranges_ (orig.ranges_),
-        die_offset (orig.die_offset),
-        source_ (debug, die_offset)
-    {
-      for (auto& line : orig.addr_lines_)
-        addr_lines_.push_back (address (line, source_));
-      std::stable_sort (addr_lines_.begin (), addr_lines_.end ());
-    }
-
-    compilation_unit::~compilation_unit ()
-    {
-    }
-
-    void
-    compilation_unit::load_types ()
-    {
-      //dump_die ();
-    }
+    void compilation_unit::load_types () {}
 
     void
     compilation_unit::load_variables ()
     {
-      debug_info_entry die (debug, die_offset);
+      if (variables_loaded_)
+        return;
+      variables_loaded_ = true;
+
+      debug_info_entry die = root_die ();
       debug_info_entry child (debug);
       if (die.get_child (child))
         load_variables (child);
@@ -1806,19 +1525,12 @@ namespace rld
       while (true)
       {
         if (die.tag () == DW_TAG_variable)
-        {
-          function func (debug, die);
-          functions_.push_back (func);
-        }
-
+          functions_.emplace_back (debug, die);
         debug_info_entry next (die.get_debug ());
-
         if (die.get_child (next))
           load_variables (next);
-
         if (!die.get_sibling (next))
           break;
-
         die = next;
       }
     }
@@ -1826,7 +1538,11 @@ namespace rld
     void
     compilation_unit::load_functions ()
     {
-      debug_info_entry die (debug, die_offset);
+      if (functions_loaded_)
+        return;
+      functions_loaded_ = true;
+
+      debug_info_entry die = root_die ();
       debug_info_entry child (debug);
       if (die.get_child (child))
         load_functions (child);
@@ -1837,22 +1553,18 @@ namespace rld
     {
       while (true)
       {
-        if (die.tag () == DW_TAG_subprogram ||
-            die.tag () == DW_TAG_entry_point ||
-            die.tag () == DW_TAG_inlined_subroutine)
+        const dwarf_tag t = die.tag ();
+        if (t == DW_TAG_subprogram ||
+            t == DW_TAG_entry_point ||
+            t == DW_TAG_inlined_subroutine)
         {
-          function func (debug, die);
-          functions_.push_back (func);
+          functions_.emplace_back (debug, die);
         }
-
         debug_info_entry next (die.get_debug ());
-
         if (die.get_child (next))
           load_functions (next);
-
         if (!die.get_sibling (next))
           break;
-
         die = next;
       }
     }
@@ -1860,42 +1572,47 @@ namespace rld
     std::string
     compilation_unit::name () const
     {
+      ensure_cu_loaded ();
       return name_;
     }
 
     std::string
     compilation_unit::producer () const
     {
+      ensure_cu_loaded ();
       return producer_;
     }
 
     unsigned int
     compilation_unit::pc_low () const
     {
-      return pc_low_;
+      ensure_cu_loaded ();
+      return static_cast<unsigned int> (pc_low_);
     }
 
     unsigned int
     compilation_unit::pc_high () const
     {
-      return pc_high_;
+      ensure_cu_loaded ();
+      return static_cast<unsigned int> (pc_high_);
     }
 
     bool
-    compilation_unit::get_source (const dwarf_address addr,
-                                  address&            addr_line)
+    compilation_unit::get_source (const dwarf_address addr, address& addr_line)
     {
-      if (!addr_lines_.empty () && inside (addr))
+      ensure_cu_loaded ();
+      if (!inside (addr))
+        return false;
+
+      ensure_lines_loaded ();
+      if (!addr_lines_.empty ())
       {
         address last_loc;
-        for (auto& loc : addr_lines_)
+        for (const auto& loc : addr_lines_)
         {
           if (addr <= loc.location ())
           {
-            if (addr == loc.location ())
-              addr_line = loc;
-            else
-              addr_line = last_loc;
+            addr_line = (addr == loc.location ()) ? loc : last_loc;
             return addr_line.valid ();
           }
           last_loc = loc;
@@ -1904,20 +1621,25 @@ namespace rld
       return false;
     }
 
-    const addresses& compilation_unit::get_addresses () const
+    const addresses&
+    compilation_unit::get_addresses () const
     {
+      ensure_lines_loaded ();
       return addr_lines_;
     }
 
     functions&
     compilation_unit::get_functions ()
     {
+      if (!functions_loaded_)
+        load_functions ();
       return functions_;
     }
 
     bool
     compilation_unit::inside (dwarf_unsigned addr) const
     {
+      ensure_cu_loaded ();
       return addr >= pc_low_ && addr < pc_high_;
     }
 
@@ -1926,22 +1648,22 @@ namespace rld
     {
       if (this != &rhs)
       {
-        debug = rhs.debug;
-
-        /*
-         * This is a copy operator so we need to get a new copy of the strings,
-         * we cannot steal the other copy.
-         */
         offset_ = rhs.offset_;
+        cu_loaded_ = rhs.cu_loaded_;
+        lines_loaded_ = rhs.lines_loaded_;
+        functions_loaded_ = rhs.functions_loaded_;
+        variables_loaded_ = rhs.variables_loaded_;
         name_ = rhs.name_;
         producer_ = rhs.producer_;
-        source_ = sources (debug, die_offset);
-        for (auto& line : rhs.addr_lines_)
+        source_ = rhs.source_;
+        addr_lines_.clear ();
+        for (const auto& line : rhs.addr_lines_)
           addr_lines_.push_back (address (line, source_));
         pc_low_ = rhs.pc_low_;
         pc_high_ = rhs.pc_high_;
         ranges_ = rhs.ranges_;
         die_offset = rhs.die_offset;
+        functions_ = rhs.functions_;
       }
       return *this;
     }
@@ -1951,15 +1673,12 @@ namespace rld
                                 const std::string prefix,
                                 int               depth)
     {
-      debug_info_entry die (debug, die_offset);
+      debug_info_entry die = root_die ();
       out << "CU @ 0x" << std::hex << offset_ << std::dec << std::endl;
       die_dump (die, out, prefix, depth);
     }
 
-    source_flags::source_flags (const std::string& source)
-      : source (source)
-    {
-    }
+    source_flags::source_flags (const std::string& source) : source (source) {}
 
     bool
     source_flags_compare::operator () (const source_flags& a,
@@ -1970,22 +1689,14 @@ namespace rld
       return a.source < b.source;
     }
 
-    source_flags_compare::source_flags_compare (bool by_basename)
-      : by_basename (by_basename)
-    {
-    }
-
-    producer_source::producer_source (const std::string& producer)
-      : producer (producer)
-    {
-    }
-
-    producer_source::producer_source ()
-    {
-    }
+    source_flags_compare::source_flags_compare (bool by_basename) : by_basename (by_basename) {}
+    producer_source::producer_source (const std::string& producer) : producer (producer) {}
+    producer_source::producer_source () {}
 
     file::file ()
-      : debug (nullptr),
+      : cu_headers_loaded_ (false),
+        functions_loaded_ (false),
+        variables_loaded_ (false),
         elf_ (nullptr)
     {
     }
@@ -1996,16 +1707,8 @@ namespace rld
       {
         end ();
       }
-      catch (rld::error re)
-      {
-        std::cerr << "error: rld::dwarf::file::~file: "
-                  << re.where << ": " << re.what
-                  << std::endl;
-      }
       catch (...)
       {
-        std::cerr << "error: rld::dwarf::file::~file: unhandled exception"
-                  << std::endl;
       }
     }
 
@@ -2015,51 +1718,145 @@ namespace rld
       if (rld::verbose () >= RLD_VERBOSE_FULL_DEBUG)
         std::cout << "dwarf::begin: " << elf__.name () << std::endl;
 
-      if (debug != nullptr || elf_ != nullptr)
+      if (ctx_.has_value () || elf_ != nullptr)
         throw rld::error ("Already called", "dwarf:file:begin");
 
-      /*
-       * DWARF data is not writable.
-       */
       if (elf__.is_writable ())
         throw rld::error ("Cannot write DWARF info", "dwarf:file:begin");
 
-      /*
-       * Initialise the DWARF instance.
-       */
-      dwarf_error de;
-      int dr = ::dwarf_elf_init (elf__.get_elf (),
-                                 DW_DLC_READ,
-                                 nullptr,
-                                 this,
-                                 &debug,
-                                 &de);
-      libdwarf_error_check ("file:begin", dr, de);
+      auto created = rtems::binfmt::dwarf_context::create (elf__.native_image ());
+      if (!created)
+        throw rld::error ("DWARF init failed", "dwarf:file:begin");
 
-      /*
-       * Record the ELF instance and obtain a reference to it. The ELF file
-       * cannot end while the DWARF file has not ended.
-       */
+      ctx_ = std::move (*created);
       elf__.reference_obtain ();
       elf_ = &elf__;
+      cu_headers_loaded_ = false;
+      functions_loaded_ = false;
+      variables_loaded_ = false;
+      cu_entries_.clear ();
+
+      validate_format ();
     }
 
     void
     file::end ()
     {
-      if (debug)
+      if (ctx_.has_value () || elf_ != nullptr)
       {
-        if (rld::verbose () >= RLD_VERBOSE_FULL_DEBUG)
-          std::cout << "dwarf::end: " << name () << std::endl;
-
         cus.clear ();
-
-        ::dwarf_finish (debug, 0);
+        cu_entries_.clear ();
+        cu_headers_loaded_ = false;
+        functions_loaded_ = false;
+        variables_loaded_ = false;
+        ctx_.reset ();
         if (elf_)
           elf_->reference_release ();
         elf_ = nullptr;
-        debug = nullptr;
       }
+    }
+
+    void
+    file::validate_format () const
+    {
+      check ("validate_format");
+      if (!ctx_->has_debug_info ())
+        return;
+
+      ensure_cu_headers ();
+
+      for (const auto& entry : cu_entries_)
+      {
+        const auto& hdr = entry.header;
+        if (hdr.version < 2 || hdr.version > 5)
+          throw rld::error ("Unsupported DWARF version", "dwarf:file:validate_format");
+        if (hdr.address_size != 4 && hdr.address_size != 8)
+          throw rld::error ("Invalid DWARF address size", "dwarf:file:validate_format");
+        if (hdr.next_cu_offset <= hdr.unit_offset)
+          throw rld::error ("Invalid DWARF CU length", "dwarf:file:validate_format");
+      }
+    }
+
+    void
+    file::ensure_cu_headers () const
+    {
+      if (cu_headers_loaded_ || !ctx_ || !ctx_->has_debug_info ())
+        return;
+
+      auto cu_hdrs = ctx_->compilation_units ();
+      if (!cu_hdrs)
+        throw rld::error ("DWARF CU parse failed", "dwarf:file:ensure_cu_headers");
+
+      cu_entries_.clear ();
+      cu_entries_.reserve (cu_hdrs->size ());
+
+      for (const auto& hdr : *cu_hdrs)
+      {
+        cu_index_entry entry;
+        entry.header = hdr;
+        entry.dies_loaded = false;
+        cu_entries_.push_back (std::move (entry));
+      }
+
+      cu_headers_loaded_ = true;
+    }
+
+    const file::cu_index_entry*
+    file::ensure_cu_dies (const cu_index_entry& entry) const
+    {
+      auto& mutable_entry = const_cast<cu_index_entry&> (entry);
+      if (!mutable_entry.dies_loaded)
+      {
+        mutable_entry.dies_loaded = true;
+        if (ctx_)
+        {
+          auto dies = ctx_->parse_cu_dies (mutable_entry.header);
+          if (dies)
+          {
+            mutable_entry.dies = std::move (*dies);
+            const size_t n = mutable_entry.dies.size ();
+            mutable_entry.child_indices.assign (n, -1);
+            mutable_entry.sibling_indices.assign (n, -1);
+
+            /*
+             * Build O(1) first-child and next-sibling lookup tables in a
+             * single linear pass over the flat depth-first DIE array.
+             */
+            struct stack_frame
+            {
+              int32_t parent_idx;
+              int32_t last_child_idx;
+            };
+            std::vector<stack_frame> stack;
+            stack.reserve (32);
+
+            for (size_t i = 0; i < n; ++i)
+            {
+              const auto& d = mutable_entry.dies[i];
+              if (d.tag == 0)
+              {
+                if (!stack.empty ())
+                  stack.pop_back ();
+                continue;
+              }
+
+              if (!stack.empty ())
+              {
+                auto& top = stack.back ();
+                if (top.last_child_idx < 0)
+                  mutable_entry.child_indices[top.parent_idx] = static_cast<int32_t> (i);
+                else
+                  mutable_entry.sibling_indices[top.last_child_idx] = static_cast<int32_t> (i);
+                top.last_child_idx = static_cast<int32_t> (i);
+              }
+
+              if (d.has_children)
+                stack.push_back ({ static_cast<int32_t> (i), -1 });
+            }
+          }
+        }
+      }
+      return &mutable_entry;
     }
 
     void
@@ -2067,89 +1864,152 @@ namespace rld
                 const std::string prefix,
                 int               depth)
     {
-      while (true)
-      {
-        dwarf_unsigned cu_next_offset = 0;
-        dwarf_error    de;
-        int            dr;
+      (void) prefix;
+      (void) depth;
+      dump_trace (out, true, false);
+    }
 
-        dr = ::dwarf_next_cu_header_c(debug, 1,
-                                      nullptr, nullptr, nullptr,  nullptr,
-                                      nullptr, nullptr, nullptr,  nullptr,
-                                      &cu_next_offset, &de);
-        if (dr != DW_DLV_OK)
-          break;
-
-        /*
-         * Find the CU DIE by asking the CU for it's first DIE.
-         */
-        debug_info_entry die (*this);
-
-        while (true)
-        {
-          debug_info_entry sibling (*this);
-          if (!die.get_sibling (sibling))
-            break;
-          if (sibling.tag () == DW_TAG_compile_unit)
-            die_dump (sibling, out, prefix, depth);
-          die = sibling;
-        }
-      }
+    void
+    file::dump_trace (std::ostream& out,
+                      bool          info,
+                      bool          lines) const
+    {
+      if (!ctx_)
+        return;
+      if (info)
+        rtems::binfmt::dump::dump_dwarf_info (out, *ctx_);
+      if (lines)
+        rtems::binfmt::dump::dump_dwarf_lines (out, *ctx_);
     }
 
     void
     file::load_debug ()
     {
-      dwarf_unsigned cu_offset = 0;
+      check ("load_debug");
+      if (!ctx_->has_debug_info ())
+        return;
 
-      while (true)
+      ensure_cu_headers ();
+      cus.clear ();
+
+      for (const auto& entry : cu_entries_)
       {
-        dwarf_unsigned cu_next_offset = 0;
-        dwarf_error    de;
-        int            dr;
-
-        dr = ::dwarf_next_cu_header_c(debug, 1,
-                                      nullptr, nullptr, nullptr,  nullptr,
-                                      nullptr, nullptr, nullptr,  nullptr,
-                                      &cu_next_offset, &de);
-        if (dr != DW_DLV_OK)
-          break;
-
-        /*
-         * Find the CU DIE.
-         */
-        debug_info_entry die (*this);
-        debug_info_entry ret_die (*this);
-
-        while (true)
-        {
-          dr = ::dwarf_siblingof(debug, die, ret_die, &de);
-          if (dr != DW_DLV_OK)
-            break;
-
-          if (ret_die.tag () == DW_TAG_compile_unit)
-          {
-            cus.emplace_back (*this, ret_die, cu_offset);
-            break;
-          }
-
-          die = ret_die;
-        }
-
-        cu_offset = cu_next_offset;
+        if (entry.header.unit_offset < entry.header.next_cu_offset)
+          cus.emplace_back (*this, entry.header.unit_offset);
       }
+
+      if (rld::verbose () >= RLD_VERBOSE_TRACE)
+        dump_trace (std::cout);
     }
 
-    void
-    file::load_types ()
+    const rtems::binfmt::dwarf_die*
+    file::find_cu_root_die (dwarf_offset cu_offset) const
     {
-      for (auto& cu : cus)
-        cu.load_types ();
+      const auto* cu = find_cu_for_die (cu_offset);
+      if (!cu || cu->header.unit_offset != cu_offset)
+        return nullptr;
+      cu = ensure_cu_dies (*cu);
+      if (cu && !cu->dies.empty ())
+        return &cu->dies[0];
+      return nullptr;
     }
+
+    const file::cu_index_entry*
+    file::find_cu_for_die (dwarf_offset offset) const
+    {
+      ensure_cu_headers ();
+      if (cu_entries_.empty ())
+        return nullptr;
+
+      /* Binary search: cu_entries_ is sorted by ascending unit_offset */
+      auto it = std::upper_bound (
+        cu_entries_.begin (),
+        cu_entries_.end (),
+        offset,
+        [] (dwarf_offset off, const cu_index_entry& e) {
+          return off < e.header.unit_offset;
+        });
+
+      if (it == cu_entries_.begin ())
+        return nullptr;
+      --it;
+      if (offset >= it->header.unit_offset && offset < it->header.next_cu_offset)
+        return &(*it);
+      return nullptr;
+    }
+
+    const rtems::binfmt::dwarf_die*
+    file::find_die (dwarf_offset offset) const
+    {
+      const auto* cu = find_cu_for_die (offset);
+      if (!cu)
+        return nullptr;
+      cu = ensure_cu_dies (*cu);
+      if (cu->dies.empty ())
+        return nullptr;
+
+      /* Binary search: cu->dies is sorted by ascending DIE offset */
+      auto it = std::lower_bound (
+        cu->dies.begin (),
+        cu->dies.end (),
+        offset,
+        [] (const rtems::binfmt::dwarf_die& d, dwarf_offset off) {
+          return d.offset < off;
+        });
+
+      if (it != cu->dies.end () && it->offset == offset)
+        return &(*it);
+      return nullptr;
+    }
+
+    const rtems::binfmt::dwarf_die*
+    file::find_child_die (const rtems::binfmt::dwarf_die* parent) const
+    {
+      if (!parent || !parent->has_children)
+        return nullptr;
+      const auto* cu = find_cu_for_die (parent->offset);
+      if (!cu)
+        return nullptr;
+      cu = ensure_cu_dies (*cu);
+
+      const auto* base = cu->dies.data ();
+      const size_t n = cu->dies.size ();
+      if (parent < base || parent >= base + n)
+        return nullptr;
+
+      const size_t idx = static_cast<size_t> (parent - base);
+      const int32_t child_idx = cu->child_indices[idx];
+      return (child_idx >= 0) ? &cu->dies[static_cast<size_t> (child_idx)] : nullptr;
+    }
+
+    const rtems::binfmt::dwarf_die*
+    file::find_sibling_die (const rtems::binfmt::dwarf_die* current) const
+    {
+      if (!current)
+        return nullptr;
+      const auto* cu = find_cu_for_die (current->offset);
+      if (!cu)
+        return nullptr;
+      cu = ensure_cu_dies (*cu);
+
+      const auto* base = cu->dies.data ();
+      const size_t n = cu->dies.size ();
+      if (current < base || current >= base + n)
+        return nullptr;
+
+      const size_t idx = static_cast<size_t> (current - base);
+      const int32_t sib_idx = cu->sibling_indices[idx];
+      return (sib_idx >= 0) ? &cu->dies[static_cast<size_t> (sib_idx)] : nullptr;
+    }
+
+    void file::load_types () { for (auto& cu : cus) cu.load_types (); }
 
     void
     file::load_variables ()
     {
+      if (variables_loaded_)
+        return;
+      variables_loaded_ = true;
       for (auto& cu : cus)
         cu.load_variables ();
     }
@@ -2157,6 +2017,9 @@ namespace rld
     void
     file::load_functions ()
     {
+      if (functions_loaded_)
+        return;
+      functions_loaded_ = true;
       for (auto& cu : cus)
         cu.load_functions ();
     }
@@ -2166,31 +2029,17 @@ namespace rld
                       std::string&       source_file,
                       int&               source_line)
     {
-      bool r = false;
-
-      /*
-       * Search the CU's collecting the addresses. An address can appear in
-       * more than one CU. It may be the last address and the first.
-       */
       source_file = "unknown";
       source_line = -1;
-
       address match;
 
       for (auto& cu : cus)
       {
         address line;
-        r = cu.get_source (addr, line);
-        if (r)
+        if (cu.get_source (addr, line))
         {
-          if (!match.valid ())
-          {
+          if (!match.valid () || match.is_an_end_sequence () || !line.is_an_end_sequence ())
             match = line;
-          }
-          else if (match.is_an_end_sequence () || !line.is_an_end_sequence ())
-          {
-            match = line;
-          }
         }
       }
 
@@ -2198,20 +2047,19 @@ namespace rld
       {
         source_file = match.path ();
         source_line = match.line ();
-        r = true;
+        return true;
       }
-
-      return r;
+      return false;
     }
 
     bool
-    file::get_function (const unsigned int addr,
-                        std::string&       name)
+    file::get_function (const unsigned int addr, std::string& name)
     {
       name = "unknown";
-
       for (auto& cu : cus)
       {
+        if (!cu.inside (addr))
+          continue;
         for (auto& func : cu.get_functions ())
         {
           if (func.inside (addr))
@@ -2221,7 +2069,6 @@ namespace rld
           }
         }
       }
-
       return false;
     }
 
@@ -2234,19 +2081,17 @@ namespace rld
         producer_source new_producer;
         source_flags    sf (cu.name ());
         rld::strings    parts;
-
         rld::split (parts, producer);
 
-        for (auto& s : parts)
+        for (const auto& s : parts)
         {
           if (s[0] == '-')
             sf.flags.push_back (s);
           else
-            new_producer.producer +=  ' ' + s;
+            new_producer.producer += ' ' + s;
         }
 
         bool add = true;
-
         for (auto& p : producers)
         {
           if (p.producer == new_producer.producer)
@@ -2264,35 +2109,22 @@ namespace rld
       }
     }
 
-    dwarf&
-    file::get_debug ()
-    {
-      return debug;
-    }
-
-    compilation_units&
-    file::get_cus ()
-    {
-      return cus;
-    }
+    dwarf file::get_debug () { return ctx_ ? &(*ctx_) : nullptr; }
+    compilation_units& file::get_cus () { return cus; }
 
     const std::string&
     file::name () const
     {
       if (!elf_)
-        throw rld::error ("No begin called", "dwarf:fie:name");
+        throw rld::error ("No begin called", "dwarf:file:name");
       return elf_->name ();
     }
 
     void
     file::check (const char* where) const
     {
-      if (!debug || !elf_)
-      {
-        std::string w = where;
-        throw rld::error ("No DWARF or ELF file", "dwarf:file:" + w);
-      }
+      if (!ctx_.has_value () || !elf_)
+        throw rld::error ("No DWARF or ELF file", std::string ("dwarf:file:") + where);
     }
-
   }
 }

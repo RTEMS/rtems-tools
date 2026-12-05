@@ -212,12 +212,13 @@ namespace rld
 
     private:
 
-      int            index_;      //< The symbol's index in the ELF file.
-      std::string    name_;       //< The name of the symbol.
-      std::string    demangled_;  //< If a C++ symbol the demangled name.
-      files::object* object_;     //< The object file containing the symbol.
-      elf::elf_sym   esym_;       //< The ELF symbol.
-      int            references_; //< The number of times if it referenced.
+      int                 index_;           //< The symbol's index in the ELF file.
+      std::string         name_;            //< The name of the symbol.
+      mutable std::string demangled_;       //< If a C++ symbol the demangled name.
+      mutable bool        demangled_ready_; //< True once demangled_ has been computed.
+      files::object*      object_;          //< The object file containing the symbol.
+      elf::elf_sym        esym_;            //< The ELF symbol.
+      int                 references_;      //< The number of times if it referenced.
     };
 
     /**

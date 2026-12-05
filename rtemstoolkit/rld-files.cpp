@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, Chris Johns <chrisj@rtems.org>
+ * Copyright (c) 2011-2026, Chris Johns <chrisj@rtems.org>
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -19,6 +19,7 @@
 #endif
 
 #include <algorithm>
+#include <cstring>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -41,9 +42,34 @@ namespace rld
 {
   namespace files
   {
-    /**
-     * Scan the decimal number returning the value found.
-     */
+    namespace
+    {
+      uint32_t
+      read_be32 (const uint8_t* p) noexcept
+      {
+        return (static_cast<uint32_t> (p[0]) << 24) |
+               (static_cast<uint32_t> (p[1]) << 16) |
+               (static_cast<uint32_t> (p[2]) << 8)  |
+               static_cast<uint32_t> (p[3]);
+      }
+
+      uint64_t
+      read_be64 (const uint8_t* p) noexcept
+      {
+        return (static_cast<uint64_t> (read_be32 (p)) << 32) |
+               static_cast<uint64_t> (read_be32 (p + 4));
+      }
+
+      uint32_t
+      read_le32 (const uint8_t* p) noexcept
+      {
+        return static_cast<uint32_t> (p[0]) |
+               (static_cast<uint32_t> (p[1]) << 8) |
+               (static_cast<uint32_t> (p[2]) << 16) |
+               (static_cast<uint32_t> (p[3]) << 24);
+      }
+    }
+
     uint64_t
     scan_decimal (const uint8_t* string, size_t len)
     {
@@ -100,11 +126,6 @@ namespace rld
     void
     file::set (const std::string& path, bool is_object)
     {
-      /*
-       * If there is a path look for a colon. If there is no colon we assume
-       * it is an object file. If the colon is the last character in the path
-       * it is just an archive.
-       */
       if (!path.empty ())
       {
         bool get_size = false;
@@ -115,7 +136,6 @@ namespace rld
           {
             aname_ = path.substr (0, colon - 1);
             oname_ = path.substr (colon + 1);
-            // @todo Add offset scanning.
           }
           else
           {
@@ -126,7 +146,7 @@ namespace rld
         else
         {
           aname_ = path;
-            get_size = true;
+          get_size = true;
         }
 
         if (get_size)
@@ -159,9 +179,6 @@ namespace rld
     bool
     file::exists () const
     {
-      /*
-       * No name set returns false.
-       */
       bool result = false;
       const std::string p = path ();
       if (!p.empty ())
@@ -215,13 +232,13 @@ namespace rld
     off_t
     file::offset () const
     {
-       return offset_;
+      return offset_;
     }
 
     size_t
     file::size () const
     {
-       return size_;
+      return size_;
     }
 
     image::image (file& name)
@@ -256,17 +273,17 @@ namespace rld
     image::~image ()
     {
       if (references_)
-	std::cerr << "rtl:file:image: references when destructing" << std::endl;
+        std::cerr << "rtl:file:image: references when destructing" << std::endl;
 
       if (fd_ >= 0)
       {
         ::close (fd_);
-        fd_= -1;
+        fd_ = -1;
         if (writable && remove)
         {
           if (rld::verbose () >= RLD_VERBOSE_INFO)
             std::cout << "image::close: removing " << name ().full ()
-                        << std::endl;
+                      << std::endl;
           ::unlink (name_.path ().c_str ());
         }
       }
@@ -304,7 +321,7 @@ namespace rld
         throw rld::error ("No file name", "open:" + path);
 
       if (rld::verbose () >= RLD_VERBOSE_TRACE_FILE)
-        std::cout << "image::open:  " << name (). full ()
+        std::cout << "image::open:  " << name ().full ()
                   << " refs:" << references_ + 1
                   << " writable:" << (char*) (writable_ ? "yes" : "no")
                   << std::endl;
@@ -483,10 +500,6 @@ namespace rld
         buffer = new uint8_t[COPY_FILE_BUFFER_SIZE];
         while (size)
         {
-          /*
-           * @fixme the reading and writing are not POSIX; sigints could split them.
-           */
-
           size_t l = size < COPY_FILE_BUFFER_SIZE ? size : COPY_FILE_BUFFER_SIZE;
           ssize_t r = ::read (in.fd (), buffer, l);
 
@@ -521,9 +534,6 @@ namespace rld
         delete [] buffer;
     }
 
-    /**
-     * Defines for the header of an archive.
-     */
     #define rld_archive_ident         "!<arch>\n"
     #define rld_archive_ident_size    (sizeof (rld_archive_ident) - 1)
     #define rld_archive_fhdr_base     rld_archive_ident_size
@@ -580,9 +590,6 @@ namespace rld
       {
         elf ().begin (name ().full (), fd ());
 
-        /*
-         * Make sure it is an archive.
-         */
         if (!elf ().is_archive ())
           throw rld::error ("Not an archive.",
                             "archive-begin:" + name ().full ());
@@ -615,11 +622,96 @@ namespace rld
     }
 
     void
+    archive::parse_symbol_table (const std::string&    kind,
+                                 const buffer&         buf,
+                                 const object_offsets& hdr_to_obj)
+    {
+      symdef_entries_.clear ();
+      has_symdef_ = false;
+
+      if (kind == "/" || kind == "/SYM64/")
+      {
+        const bool is_64 = (kind == "/SYM64/");
+        const size_t entry_bytes = is_64 ? 8 : 4;
+        if (buf.size () < entry_bytes)
+          return;
+
+        const uint64_t count = is_64 ? read_be64 (buf.data ())
+                                     : read_be32 (buf.data ());
+        const size_t table_bytes = entry_bytes + static_cast<size_t> (count) * entry_bytes;
+        if (table_bytes > buf.size ())
+          return;
+
+        const char* str_ptr = reinterpret_cast<const char*> (buf.data () + table_bytes);
+        const char* str_end = reinterpret_cast<const char*> (buf.data () + buf.size ());
+
+        symdef_entries_.reserve (static_cast<size_t> (count));
+        for (uint64_t i = 0; i < count && str_ptr < str_end; ++i)
+        {
+          const uint8_t* off_ptr = buf.data () + entry_bytes + i * entry_bytes;
+          const off_t hdr_off = static_cast<off_t> (
+            is_64 ? read_be64 (off_ptr) : read_be32 (off_ptr));
+
+          const char* nul = static_cast<const char*> (
+            std::memchr (str_ptr, '\0', static_cast<size_t> (str_end - str_ptr)));
+          if (nul == nullptr)
+            break;
+
+          std::string sym_name (str_ptr, static_cast<size_t> (nul - str_ptr));
+          str_ptr = nul + 1;
+
+          auto oit = hdr_to_obj.find (hdr_off);
+          if (oit != hdr_to_obj.end () && oit->second != nullptr)
+            symdef_entries_.push_back (symbol_entry{ std::move (sym_name), oit->second });
+        }
+        has_symdef_ = true;
+      }
+      else if (kind == "__.SYMDEF")
+      {
+        if (buf.size () < 8)
+          return;
+
+        const uint32_t ranlib_bytes = read_le32 (buf.data ());
+        const size_t str_base = 4 + ranlib_bytes + 4;
+        if (str_base > buf.size ())
+          return;
+
+        const uint32_t str_size = read_le32 (buf.data () + 4 + ranlib_bytes);
+        if (str_base + str_size > buf.size ())
+          return;
+
+        const char* str_tbl = reinterpret_cast<const char*> (buf.data () + str_base);
+        const size_t num_entries = ranlib_bytes / 8;
+
+        symdef_entries_.reserve (num_entries);
+        for (size_t i = 0; i < num_entries; ++i)
+        {
+          const uint32_t strx = read_le32 (buf.data () + 4 + i * 8);
+          const off_t hdr_off = static_cast<off_t> (
+            read_le32 (buf.data () + 4 + i * 8 + 4));
+          if (strx >= str_size)
+            continue;
+
+          std::string sym_name (str_tbl + strx);
+          auto oit = hdr_to_obj.find (hdr_off);
+          if (oit != hdr_to_obj.end () && oit->second != nullptr)
+            symdef_entries_.push_back (symbol_entry{ std::move (sym_name), oit->second });
+        }
+        has_symdef_ = true;
+      }
+    }
+
+    void
     archive::load_objects (objects& objs)
     {
       off_t extended_file_names = 0;
+      std::vector<char> extended_table;
       off_t offset = rld_archive_fhdr_base;
       size_t size = 0;
+
+      std::string    symtab_kind;
+      buffer         symtab_buf;
+      object_offsets hdr_to_obj;
 
       while (true)
       {
@@ -628,16 +720,10 @@ namespace rld
         if (!read_header (offset, &header[0]))
           break;
 
-        /*
-         * The archive file headers are always aligned to an even address.
-         */
-        size =
-          (scan_decimal (&header[rld_archive_size],
-                         rld_archive_size_size) + 1) & ~1;
+        const size_t raw_size = scan_decimal (&header[rld_archive_size],
+                                              rld_archive_size_size);
+        size = (raw_size + 1) & ~1;
 
-        /*
-         * Check for the GNU extensions.
-         */
         if (header[0] == '/')
         {
           off_t extended_off;
@@ -645,16 +731,40 @@ namespace rld
           switch (header[1])
           {
             case ' ':
+            {
               /*
-               * Symbols table. Ignore the table.
+               * SVR4 / GNU 32-bit archive symbol index ("/               ")
                */
+              symtab_kind = "/";
+              symtab_buf.resize (raw_size);
+              if (raw_size > 0)
+                seek_read (offset + rld_archive_fhdr_size, symtab_buf.data (), raw_size);
               break;
+            }
+            case 'S':
+            {
+              if (std::memcmp (&header[0], "/SYM64/", 7) == 0)
+              {
+                symtab_kind = "/SYM64/";
+                symtab_buf.resize (raw_size);
+                if (raw_size > 0)
+                  seek_read (offset + rld_archive_fhdr_size, symtab_buf.data (), raw_size);
+              }
+              break;
+            }
             case '/':
+            {
               /*
-               * Extended file names table. Remember.
+               * GNU extended file names table ("//              ")
                */
               extended_file_names = offset + rld_archive_fhdr_size;
+              extended_table.resize (raw_size + 1, '\0');
+              if (raw_size > 0)
+                seek_read (extended_file_names,
+                           reinterpret_cast<uint8_t*> (extended_table.data ()),
+                           raw_size);
               break;
+            }
             case '0':
             case '1':
             case '2':
@@ -665,67 +775,85 @@ namespace rld
             case '7':
             case '8':
             case '9':
-              /*
-               * Offset into the extended file name table. If we do not have the
-               * offset to the extended file name table find it.
-               */
+            {
               extended_off = scan_decimal (&header[1], rld_archive_fname_size);
 
               if (extended_file_names == 0)
               {
                 off_t off = offset;
+                uint8_t scan_hdr[rld_archive_fhdr_size];
+                std::memcpy (scan_hdr, header, rld_archive_fhdr_size);
                 while (extended_file_names == 0)
                 {
                   size_t esize =
-                    (scan_decimal (&header[rld_archive_size],
+                    (scan_decimal (&scan_hdr[rld_archive_size],
                                    rld_archive_size_size) + 1) & ~1;
                   off += esize + rld_archive_fhdr_size;
 
-                  if (!read_header (off, &header[0]))
+                  if (!read_header (off, &scan_hdr[0]))
                     throw rld::error ("No GNU extended file name section found",
                                       "get-names:" + name ().path ());
 
-                  if ((header[0] == '/') && (header[1] == '/'))
+                  if ((scan_hdr[0] == '/') && (scan_hdr[1] == '/'))
                   {
+                    const size_t ext_raw = scan_decimal (&scan_hdr[rld_archive_size],
+                                                         rld_archive_size_size);
                     extended_file_names = off + rld_archive_fhdr_size;
+                    extended_table.resize (ext_raw + 1, '\0');
+                    if (ext_raw > 0)
+                      seek_read (extended_file_names,
+                                 reinterpret_cast<uint8_t*> (extended_table.data ()),
+                                 ext_raw);
                     break;
                   }
                 }
               }
 
-              if (extended_file_names)
+              if (extended_file_names &&
+                  static_cast<size_t> (extended_off) < extended_table.size ())
               {
-                /*
-                 * We know the offset in the archive to the extended file. Read
-                 * the name from the table and compare with the name we are
-                 * after.
-                 */
-                char cname[rld_archive_max_file_size];
-                seek_read (extended_file_names + extended_off,
-                           (uint8_t*) &cname[0], rld_archive_max_file_size);
-                add_object (objs, cname,
-                            offset + rld_archive_fhdr_size, size);
+                object* obj = add_object (objs,
+                                          &extended_table[static_cast<size_t> (extended_off)],
+                                          offset + rld_archive_fhdr_size,
+                                          raw_size);
+                hdr_to_obj[offset] = obj;
               }
               break;
+            }
             default:
-              /*
-               * Ignore the file because we do not know what it it.
-               */
               break;
           }
+        }
+        else if (std::memcmp (&header[0], "__.SYMDEF", 9) == 0)
+        {
+          /*
+           * BSD / macOS archive symbol index ("__.SYMDEF" or "__.SYMDEF SORTED")
+           */
+          symtab_kind = "__.SYMDEF";
+          symtab_buf.resize (raw_size);
+          if (raw_size > 0)
+            seek_read (offset + rld_archive_fhdr_size, symtab_buf.data (), raw_size);
         }
         else
         {
           /*
-           * Normal archive name.
+           * Normal archive member name.
            */
-          add_object (objs,
-                      (char*) &header[rld_archive_fname],
-                      offset + rld_archive_fhdr_size, size);
+          char member_name[rld_archive_fname_size + 1];
+          std::memcpy (member_name, &header[rld_archive_fname], rld_archive_fname_size);
+          member_name[rld_archive_fname_size] = '\0';
+          object* obj = add_object (objs,
+                                    member_name,
+                                    offset + rld_archive_fhdr_size,
+                                    raw_size);
+          hdr_to_obj[offset] = obj;
         }
 
         offset += size + rld_archive_fhdr_size;
       }
+
+      if (!symtab_kind.empty ())
+        parse_symbol_table (symtab_kind, symtab_buf, hdr_to_obj);
     }
 
     bool
@@ -748,7 +876,7 @@ namespace rld
       return true;
     }
 
-    void
+    object*
     archive::add_object (objects& objs, const char* path, off_t offset, size_t size)
     {
       const char* end = path;
@@ -762,7 +890,9 @@ namespace rld
         std::cout << "archive::add-object: " << str << std::endl;
 
       file n (name ().path (), str, offset, size);
-      objs[n.full()] = new object (*this, n);
+      object* obj = new object (*this, n);
+      objs[n.full ()] = obj;
+      return obj;
     }
 
     void
@@ -773,25 +903,25 @@ namespace rld
                            int                mode,
                            size_t             size)
     {
-        uint8_t header[rld_archive_fhdr_size];
+      uint8_t header[rld_archive_fhdr_size];
 
-        memset (header, ' ', sizeof (header));
+      memset (header, ' ', sizeof (header));
 
-        size_t len = name.length ();
-        if (len > rld_archive_fname_size)
-          len = rld_archive_fname_size;
-        memcpy (&header[rld_archive_fname], &name[0], len);
+      size_t len = name.length ();
+      if (len > rld_archive_fname_size)
+        len = rld_archive_fname_size;
+      memcpy (&header[rld_archive_fname], &name[0], len);
 
-        set_number (mtime, header + rld_archive_mtime, rld_archive_mtime_size);
-        set_number (uid, header + rld_archive_uid, rld_archive_uid_size);
-        set_number (gid, header + rld_archive_gid, rld_archive_gid_size);
-        set_number (mode, header + rld_archive_mode, rld_archive_mode_size, true);
-        set_number (size, header + rld_archive_size, rld_archive_size_size);
+      set_number (mtime, header + rld_archive_mtime, rld_archive_mtime_size);
+      set_number (uid, header + rld_archive_uid, rld_archive_uid_size);
+      set_number (gid, header + rld_archive_gid, rld_archive_gid_size);
+      set_number (mode, header + rld_archive_mode, rld_archive_mode_size, true);
+      set_number (size, header + rld_archive_size, rld_archive_size_size);
 
-        header[rld_archive_magic] = 0x60;
-        header[rld_archive_magic + 1] = 0x0a;
+      header[rld_archive_magic] = 0x60;
+      header[rld_archive_magic + 1] = 0x0a;
 
-        write (header, sizeof (header));
+      write (header, sizeof (header));
     }
 
     void
@@ -807,9 +937,6 @@ namespace rld
       {
         seek_write (0, rld_archive_ident, rld_archive_ident_size);
 
-        /*
-         * GNU extended filenames.
-         */
         std::string extended_file_names;
 
         for (object_list::iterator oi = objects.begin ();
@@ -817,7 +944,7 @@ namespace rld
              ++oi)
         {
           object& obj = *(*oi);
-          const std::string&  oname = path::basename (obj.name ().oname ());
+          const std::string& oname = path::basename (obj.name ().oname ());
           if (oname.length () >= rld_archive_fname_size)
             extended_file_names += oname + '\n';
         }
@@ -825,9 +952,7 @@ namespace rld
         if (!extended_file_names.empty ())
         {
           if (extended_file_names.length () & 1)
-          {
             extended_file_names += ' ';
-          }
           write_header ("//", 0, 0, 0, 0, extended_file_names.length ());
           write (extended_file_names.c_str (), extended_file_names.length ());
         }
@@ -844,11 +969,6 @@ namespace rld
           {
             std::string oname = path::basename (obj.name ().oname ());
 
-            /*
-             * Convert the file name to an offset into the extended file name
-             * table if the file name is too long for the header.
-             */
-
             if (oname.length () >= rld_archive_fname_size)
             {
               size_t pos = extended_file_names.find (oname + '\n');
@@ -858,7 +978,8 @@ namespace rld
               oss << '/' << pos;
               oname = oss.str ();
             }
-            else oname += '/';
+            else
+              oname += '/';
 
             write_header (oname, 0, 0, 0, 0666, (obj.name ().size () + 1) & ~1);
             obj.seek (0);
@@ -964,6 +1085,8 @@ namespace rld
       : image (name_),
         archive_ (&archive_),
         valid_ (false),
+        symbols_loaded_ (false),
+        unresolved_loaded_ (false),
         resolving_ (false),
         resolved_ (false)
     {
@@ -975,6 +1098,8 @@ namespace rld
       : image (path),
         archive_ (0),
         valid_ (false),
+        symbols_loaded_ (false),
+        unresolved_loaded_ (false),
         resolving_ (false),
         resolved_ (false)
     {
@@ -985,6 +1110,8 @@ namespace rld
     object::object ()
       : archive_ (0),
         valid_ (false),
+        symbols_loaded_ (false),
+        unresolved_loaded_ (false),
         resolving_ (false),
         resolved_ (false)
     {
@@ -1041,29 +1168,19 @@ namespace rld
     void
     object::begin ()
     {
-      /*
-       * Begin a session.
-       */
-
       if (rld::verbose () >= RLD_VERBOSE_TRACE_FILE)
         std::cout << "object:begin: " << name ().full () << " in-archive:"
                   << ((char*) (archive_ ? "yes" : "no")) << std::endl;
 
       if (archive_)
-        elf ().begin (name ().full (), archive_->elf(), name ().offset ());
+        elf ().begin (name ().full (), archive_->elf (), name ().offset (), name ().size ());
       else
         elf ().begin (name ().full (), fd (), is_writable ());
 
-      /*
-       * Cannot be an archive.
-       */
       if (elf ().is_archive ())
         throw rld::error ("Is an archive not an object file.",
                           "object-begin:" + name ().full ());
 
-      /*
-       * We only support executable or relocatable ELF files.
-       */
       if (!is_writable ())
       {
         if (!elf ().is_executable () && !elf ().is_relocatable ())
@@ -1071,10 +1188,6 @@ namespace rld
                             "object-begin:" + name ().full ());
 
         elf::check_file (elf ());
-
-        /**
-         * We assume the ELF file is invariant over the linking process.
-         */
 
         if (secs.empty ())
         {
@@ -1091,9 +1204,6 @@ namespace rld
         }
       }
 
-      /*
-       * This is a valid object file. The file format checks out.
-       */
       valid_ = true;
     }
 
@@ -1115,6 +1225,9 @@ namespace rld
     void
     object::load_symbols (rld::symbols::table& symbols, bool local)
     {
+      if (symbols_loaded_)
+        return;
+
       if (rld::verbose () >= RLD_VERBOSE_TRACE_SYMS)
         std::cout << "object:load-sym: " << name ().full () << std::endl;
 
@@ -1182,27 +1295,7 @@ namespace rld
         externals.push_back (&sym);
       }
 
-      elf ().get_symbols (syms, true, false, true, true);
-
-      if (rld::verbose () >= RLD_VERBOSE_TRACE_SYMS)
-        std::cout << "object:load-sym: unresolved: total "
-                  << syms.size () << std::endl;
-
-      for (symbols::pointers::iterator si = syms.begin ();
-           si != syms.end ();
-           ++si)
-      {
-        symbols::symbol& sym = *(*si);
-
-        if (rld::verbose () >= RLD_VERBOSE_TRACE_SYMS)
-        {
-          std::cout << "object:load-sym: unresolved: ";
-          sym.output (std::cout);
-          std::cout << std::endl;
-        }
-
-        unresolved[sym.name ()] = &sym;
-      }
+      symbols_loaded_ = true;
     }
 
     void
@@ -1264,6 +1357,58 @@ namespace rld
     rld::symbols::symtab&
     object::unresolved_symbols ()
     {
+      if (!unresolved_loaded_)
+      {
+        unresolved_loaded_ = true;
+
+        const bool need_open = !elf ().has_native_image ();
+        if (need_open)
+        {
+          open ();
+          begin ();
+        }
+
+        try
+        {
+          rld::symbols::pointers syms;
+          elf ().get_symbols (syms, true, false, true, true);
+
+          if (rld::verbose () >= RLD_VERBOSE_TRACE_SYMS)
+            std::cout << "object:load-sym: unresolved: total "
+                      << syms.size () << std::endl;
+
+          for (symbols::pointers::iterator si = syms.begin ();
+               si != syms.end ();
+               ++si)
+          {
+            symbols::symbol& sym = *(*si);
+
+            if (rld::verbose () >= RLD_VERBOSE_TRACE_SYMS)
+            {
+              std::cout << "object:load-sym: unresolved: ";
+              sym.output (std::cout);
+              std::cout << std::endl;
+            }
+
+            unresolved[sym.name ()] = &sym;
+          }
+        }
+        catch (...)
+        {
+          if (need_open)
+          {
+            end ();
+            close ();
+          }
+          throw;
+        }
+
+        if (need_open)
+        {
+          end ();
+          close ();
+        }
+      }
       return unresolved;
     }
 
@@ -1397,9 +1542,6 @@ namespace rld
     {
       if (opened)
       {
-        /*
-         * Must delete the object first as they could depend on archives.
-         */
         for (objects::iterator oi = objects_.begin (); oi != objects_.end (); ++oi)
           delete (*oi).second;
         for (archives::iterator ai = archives_.begin (); ai != archives_.end (); ++ai)
@@ -1411,8 +1553,8 @@ namespace rld
     void
     cache::add (const std::string& path)
     {
-        paths_.push_back (path);
-        input (path);
+      paths_.push_back (path);
+      input (path);
     }
 
     void
@@ -1541,11 +1683,62 @@ namespace rld
         std::cout << "cache:load-sym: object files: " << objects_.size ()
                   << std::endl;
 
-      for (objects::iterator oi = objects_.begin ();
-           oi != objects_.end ();
-           ++oi)
+      /*
+       * Fast path: for every archive that contains an embedded symbol index
+       * (`__.SYMDEF`, `/`, or `/SYM64/`), populate the symbol table directly
+       * from the archive symbol table without opening or reading every ELF
+       * member in the archive. If an archive has no embedded symbol index (or
+       * when local symbols are requested), fall back to reading the ELF
+       * symbol sections of its member objects directly.
+       */
+      for (auto& [arc_path, ar] : archives_)
       {
-        object* obj = (*oi).second;
+        if (ar == nullptr)
+          continue;
+
+        if (!local && ar->has_symbol_index ())
+        {
+          for (const auto& entry : ar->symbol_index ())
+          {
+            if (entry.obj == nullptr || entry.name.empty ())
+              continue;
+
+            if (symbols.find_global (entry.name) != nullptr)
+              continue;
+
+            elf::elf_sym esym{};
+            esym.st_info = GELF_ST_INFO (STB_GLOBAL, STT_NOTYPE);
+            esym.st_shndx = 1;
+
+            archive_sym_bucket_.emplace_back (-1, entry.name, *entry.obj, esym);
+            symbols.add_global (archive_sym_bucket_.back ());
+          }
+        }
+        else
+        {
+          const std::string prefix = arc_path + ':';
+          for (auto oi = objects_.lower_bound (prefix);
+               oi != objects_.end () && rld::starts_with (oi->first, prefix);
+               ++oi)
+          {
+            object* obj = oi->second;
+            obj->open ();
+            obj->begin ();
+            obj->load_symbols (symbols, local);
+            obj->end ();
+            obj->close ();
+          }
+        }
+      }
+
+      /*
+       * Load symbols from all standalone (non-archive) object files.
+       */
+      for (auto& [obj_path, obj] : objects_)
+      {
+        if (obj == nullptr || obj->get_archive () != nullptr)
+          continue;
+
         obj->open ();
         obj->begin ();
         obj->load_symbols (symbols, local);
@@ -1682,7 +1875,7 @@ namespace rld
           std::string plib;
           path::path_join (libpaths[p], lib, plib);
           if (rld::verbose () >= RLD_VERBOSE_DETAILS)
-              std::cout << " checking: " << plib << std::endl;
+            std::cout << " checking: " << plib << std::endl;
           if (path::check_file (plib))
           {
             if (rld::verbose () >= RLD_VERBOSE_INFO)

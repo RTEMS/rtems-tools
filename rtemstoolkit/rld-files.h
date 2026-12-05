@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, Chris Johns <chrisj@rtems.org>
+ * Copyright (c) 2011-2026, Chris Johns <chrisj@rtems.org>
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -25,16 +25,16 @@
  * inside an archive or stand alone. You access a object file by constructing a
  * handle. A handle is the object file with the specific file descriptor
  * created when the archive or object file was opened.
- *
- *
  */
 
 #if !defined (_RLD_FILES_H_)
 #define _RLD_FILES_H_
 
+#include <cstdint>
 #include <list>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <rld.h>
@@ -86,7 +86,7 @@ namespace rld
        * @param aname The archive name.
        * @param oname The object file name.
        * @param offset The offset in the archive the object file starts.
-       * @param size The size of the archive the object file starts.
+       * @param size The size of the object file in the archive.
        */
       file (const std::string& aname,
             const std::string& oname,
@@ -103,7 +103,7 @@ namespace rld
       file (const std::string& path, bool is_object = true);
 
       /**
-       * Contruct an empty file.
+       * Construct an empty file.
        */
       file ();
 
@@ -116,18 +116,18 @@ namespace rld
       void set (const std::string& path, bool is_object = true);
 
       /**
-       * Is an archive returns true if the file is in an archive.
+       * Is an archive returns true if the file is an archive.
        *
-       * @retval true The object file is in an archive.
-       * @retval false The object file is stand alone.
+       * @retval true The file is an archive.
+       * @retval false The file is an object file.
        */
       bool is_archive () const;
 
       /**
        * Is object file stand alone.
        *
-       * @retval true The object file is stand alone.
-       * @retval false The object could be part of an archive.
+       * @retval true The object file is valid.
+       * @retval false The file is an archive or invalid.
        */
       bool is_object () const;
 
@@ -135,7 +135,7 @@ namespace rld
        * Valid returns true if there is a valid name.
        *
        * @retval true There is a valid name.
-       * @retval false There is not name assigned.
+       * @retval false There is no name assigned.
        */
       bool is_valid () const;
 
@@ -144,7 +144,7 @@ namespace rld
        * and a regular file.
        *
        * @retval true The file is valid and a regular file.
-       * @retval false The file is either not present, not accessable or not a
+       * @retval false The file is either not present, not accessible or not a
        *               regular file.
        */
       bool exists () const;
@@ -171,7 +171,7 @@ namespace rld
       const std::string basename () const;
 
       /**
-       * The archive name component. A length of 0 means there was not
+       * The archive name component. A length of 0 means there was no
        * archive component.
        *
        * @return const std::string& The archive name.
@@ -179,7 +179,7 @@ namespace rld
       const std::string& aname () const;
 
       /**
-       * The object name. There is always an object name.
+       * The object name. There is always an object name for object files.
        *
        * @return const std::string& The object name.
        */
@@ -250,8 +250,8 @@ namespace rld
        * Open the image. You can open the image more than once but you need to
        * close it the same number of times.
        *
-       * @param writeable If true the image is open as writable. The default is
-       *                  false.
+       * @param writable If true the image is open as writable. The default is
+       *                 false.
        */
       virtual void open (bool writable = false);
 
@@ -281,36 +281,36 @@ namespace rld
       /**
        * Seek to the offset in the image.
        *
-       * @param offset The offset to seek too.
+       * @param offset The offset to seek to.
        */
       virtual void seek (off_t offset);
 
       /**
        * Seek and then read.
        *
-       * @param offset The offset to seek too before reading.
+       * @param offset The offset to seek to before reading.
        * @param buffer The buffer to read the data into.
        * @param size The amount of data to read.
        * @retval true The data requested was read.
-       * @retval false The request data was not read.
+       * @retval false The requested data was not read.
        */
       virtual bool seek_read (off_t offset, uint8_t* buffer, size_t size);
 
       /**
        * Seek and then write.
        *
-       * @param offset The offset to seek too before writing.
+       * @param offset The offset to seek to before writing.
        * @param buffer The buffer of data to write.
        * @param size The amount of data to write.
        * @retval true The data requested was written.
-       * @retval false The request data was not written.
+       * @retval false The requested data was not written.
        */
       virtual bool seek_write (off_t offset, const void* buffer, size_t size);
 
       /**
        * The name of the image.
        *
-       * @param const file& The @ref file name of the image.
+       * @return const file& The @ref file name of the image.
        */
       const file& name () const;
 
@@ -397,12 +397,11 @@ namespace rld
       }
 
     private:
-
       file      name_;       //< The name of the file.
       int       references_; //< The number of handles open.
       int       fd_;         //< The file descriptor of the archive.
-      elf::file elf_;        //< The libelf reference.
-      int       symbol_refs; //< The number of symbols references made.
+      elf::file elf_;        //< The ELF file reference.
+      int       symbol_refs; //< The number of symbol references made.
       bool      writable;    //< The image is writable.
       bool      remove;      //< Remove the image on close if writable.
     };
@@ -413,22 +412,47 @@ namespace rld
      *
      * @param in The input image.
      * @param out The output image.
-     * @param size The amouint of data to copy.
+     * @param size The amount of data to copy.
      */
     void copy (image& in, image& out, size_t size);
 
     /**
-     * The archive class proivdes access to object files that are held in a AR
-     * format file. GNU AR extensions are supported. The archive is a kind of
-     * @ref image and provides the container for the @ref object's that it
-     * contains.
+     * The archive class provides access to object files that are held in an AR
+     * format file. GNU AR and BSD symbol table extensions are supported. The
+     * archive is a kind of @ref image and provides the container for the
+     * @ref object's that it contains.
      */
     class archive:
       public image
     {
     public:
       /**
-       * Open a archive format file that contains ELF object files.
+       * An entry in an archive's embedded symbol table (`__.SYMDEF`, `/`, or
+       * `/SYM64/`) mapping a symbol name to the defining @ref object member.
+       */
+      struct symbol_entry
+      {
+        std::string name;         //< The symbol name.
+        object*     obj{nullptr}; //< The defining member object.
+      };
+
+      /**
+       * Container of archive symbol table entries.
+       */
+      using symbol_entries = std::vector<symbol_entry>;
+
+      /**
+       * Byte buffer used for reading archive symbol tables.
+       */
+      using buffer = std::vector<uint8_t>;
+
+      /**
+       * Map from archive member header file offsets to member @ref object pointers.
+       */
+      using object_offsets = std::unordered_map<off_t, object*>;
+
+      /**
+       * Open an archive format file that contains ELF object files.
        *
        * @param name The name of the @ref archive.
        */
@@ -468,11 +492,26 @@ namespace rld
 
       /**
        * Load @ref object's from the @ref archive adding each to the provided
-       * @ref objects container.
+       * @ref objects container, and parse any embedded archive symbol index.
        *
-       * @param objs The container the loaded object files are added too.
+       * @param objs The container the loaded object files are added to.
        */
       void load_objects (objects& objs);
+
+      /**
+       * Return true if the archive has an embedded symbol index.
+       *
+       * @retval true An embedded symbol table was parsed.
+       * @retval false No embedded symbol table is present.
+       */
+      bool has_symbol_index () const { return has_symdef_; }
+
+      /**
+       * Return the parsed archive symbol index entries.
+       *
+       * @return const symbol_entries& The symbol table entries.
+       */
+      const symbol_entries& symbol_index () const { return symdef_entries_; }
 
       /**
        * Get the name.
@@ -482,7 +521,7 @@ namespace rld
       const std::string& get_name () const;
 
       /**
-       * Less than operator for the map container. It compares the name of the
+       * Less than operator for the map container. It compares the name of
        * the @ref archive.
        *
        * @param rhs The right hand side of the '<' operator.
@@ -494,21 +533,20 @@ namespace rld
 
       /**
        * Create a new archive containing the given set of objects. If
-       * referening an existing archive it is overwritten.
+       * referencing an existing archive it is overwritten.
        *
        * @param objects The list of objects to place in the archive.
        */
       void create (object_list& objects);
 
     private:
-
       /**
        * Read the archive header and check the magic number is valid.
        *
        * @param offset The offset in the file to read the header.
        * @param header Read the header into here. There must be enough space.
-       * @retval true The header was read successfull and the magic number
-       *               matched.
+       * @retval true The header was read successfully and the magic number
+       *              matched.
        * @retval false The header could not be read from the @ref image.
        */
       bool read_header (off_t offset, uint8_t* header);
@@ -520,21 +558,34 @@ namespace rld
        * @param name The name of the object file being added.
        * @param offset The offset in the @ref archive of the object file.
        * @param size The size of the object file.
+       * @return object* Pointer to the newly created @ref object.
        */
-      void add_object (objects&    objs,
-                       const char* name,
-                       off_t       offset,
-                       size_t      size);
+      object* add_object (objects&    objs,
+                          const char* name,
+                          off_t       offset,
+                          size_t      size);
+
+      /**
+       * Parse an embedded archive symbol table (`/` SVR4, `/SYM64/`, or
+       * `__.SYMDEF`).
+       *
+       * @param kind The archive symbol member identifier.
+       * @param buf The raw bytes of the symbol table member.
+       * @param hdr_to_obj Map from member header offset to @ref object*.
+       */
+      void parse_symbol_table (const std::string&    kind,
+                               const buffer&         buf,
+                               const object_offsets& hdr_to_obj);
 
       /**
        * Write a file header into the archive.
        *
-       * @param name The name of the archive.
-       * @param mtime The modified time of the archive.
-       * @param uid The user id of the archive.
-       * @param gid The group id of the archive.
-       * @param mode The mode of the archive.
-       * @param size The size of the archive.
+       * @param name The name of the archive member.
+       * @param mtime The modified time of the archive member.
+       * @param uid The user id of the archive member.
+       * @param gid The group id of the archive member.
+       * @param mode The mode of the archive member.
+       * @param size The size of the archive member.
        */
       void write_header (const std::string& name,
                          uint32_t           mtime,
@@ -552,6 +603,9 @@ namespace rld
        * Cannot assign using the assignment operator.
        */
       archive& operator= (const archive& rhs);
+
+      bool           has_symdef_{false}; //< True if an embedded symbol index was parsed.
+      symbol_entries symdef_entries_;    //< Parsed embedded symbol index entries.
     };
 
     /**
@@ -590,7 +644,7 @@ namespace rld
     typedef std::list < relocation > relocations;
 
     /**
-     * The sections attributes. We extract what we want because the
+     * The section attributes. We extract what we want because the
      * elf::section class requires the image be left open as references are
      * alive. We extract and keep the data we need to create the image.
      */
@@ -607,7 +661,7 @@ namespace rld
       const off_t       offset;    //< The ELF file offset.
       const uint64_t    address;   //< The ELF address.
       bool              rela;      //< Relocation records have the addend field.
-      relocations       relocs;    //< The sections relocations.
+      relocations       relocs;    //< The section's relocations.
 
       /**
        * Construct from an ELF section.
@@ -647,7 +701,7 @@ namespace rld
     const section* find (const sections& secs, const int index);
 
     /**
-     * The object file cab be in an archive or a file.
+     * The object file can be in an archive or a standalone file.
      */
     class object:
       public image
@@ -699,13 +753,13 @@ namespace rld
       void end ();
 
       /**
-       * If valid returns true the begin has been called and the object has
+       * If valid returns true, begin has been called and the object has
        * been validated as being in a suitable format.
        */
       bool valid () const;
 
       /**
-       * Load the symbols into the symbols table.
+       * Load the symbols into the symbol table.
        *
        * @param symbols The symbol table to load.
        * @param local Include local symbols. The default is not to.
@@ -744,26 +798,27 @@ namespace rld
       archive* get_archive ();
 
       /**
-       * Return the unresolved symbol table for this object file.
+       * Return the unresolved symbol table for this object file (loaded
+       * lazily on first access).
        */
       symbols::symtab& unresolved_symbols ();
 
       /**
-       * Return the list external symbols.
+       * Return the list of external symbols.
        */
       symbols::pointers& external_symbols ();
 
       /**
-       * Return a container sections that match the requested type and
+       * Return a container of sections that match the requested type and
        * flags. The filtered section container is not cleared so any matching
        * sections are appended.
        *
        * @param filtered_secs The container of the matching sections.
        * @param type The section type. Must match. If 0 matches any.
-       * @param flags_in The sections flags that must be set. This is a
+       * @param flags_in The section flags that must be set. This is a
        *                 mask. If 0 matches any.
-       * @param flags_out The sections flags that must be clear. This is a
-       *                 mask. If 0 this value is ignored.
+       * @param flags_out The section flags that must be clear. This is a
+       *                  mask. If 0 this value is ignored.
        */
       void get_sections (sections& filtered_secs,
                          uint32_t  type = 0,
@@ -771,7 +826,7 @@ namespace rld
                          uint64_t  flags_out = 0);
 
       /**
-       * Return a container sections that match the requested name. The
+       * Return a container of sections that match the requested name. The
        * filtered section container is not cleared so any matching sections are
        * appended.
        *
@@ -813,14 +868,15 @@ namespace rld
       bool resolved () const;
 
     private:
-      archive*          archive_;   //< Points to the archive if part of an
-                                    //  archive.
-      bool              valid_;     //< If true begin has run and finished.
-      symbols::symtab   unresolved; //< This object's unresolved symbols.
-      symbols::pointers externals;  //< This object's external symbols.
-      sections          secs;       //< The sections.
-      bool              resolving_; //< The object is being resolved.
-      bool              resolved_;  //< The object has been resolved.
+      archive*          archive_;           //< Points to the archive if part of an archive.
+      bool              valid_;             //< If true begin has run and finished.
+      bool              symbols_loaded_;    //< True once defined symbols have been loaded.
+      bool              unresolved_loaded_; //< True once unresolved symbols have been loaded.
+      symbols::symtab   unresolved;         //< This object's unresolved symbols.
+      symbols::pointers externals;          //< This object's external symbols.
+      sections          secs;               //< The sections.
+      bool              resolving_;         //< The object is being resolved.
+      bool              resolved_;          //< The object has been resolved.
 
       /**
        * Cannot copy via a copy constructor.
@@ -834,8 +890,7 @@ namespace rld
     };
 
     /**
-     * A collection of objects files as a cache. This currently is not a cache
-     * but it could become one.
+     * A collection of object files as a cache.
      */
     class cache
     {
@@ -867,17 +922,17 @@ namespace rld
       void add (const std::string& path);
 
       /**
-       * Add a container of path to the cache.
+       * Add a container of paths to the cache.
        */
       void add (path::paths& paths__);
 
       /**
-       * Add a container of path to the cache.
+       * Add a container of library paths to the cache.
        */
       void add_libraries (path::paths& paths__);
 
       /**
-       * Being a session on an archive.
+       * Begin a session on an archive.
        */
       void archive_begin (const std::string& path);
 
@@ -887,7 +942,7 @@ namespace rld
       void archive_end (const std::string& path);
 
       /**
-       * Being sessions on all archives.
+       * Begin sessions on all archives.
        */
       void archives_begin ();
 
@@ -902,7 +957,7 @@ namespace rld
       void collect_object_files ();
 
       /**
-       * Collect the object file names by verifing the paths to the files are
+       * Collect the object file names by verifying the paths to the files are
        * valid or read the object file names contained in any archives.
        */
       void collect_object_files (const std::string& path);
@@ -926,12 +981,12 @@ namespace rld
       archives& get_archives ();
 
       /**
-       * Get the objects inlcuding those in archives.
+       * Get the objects including those in archives.
        */
       objects& get_objects ();
 
       /**
-       * Get the added objects. Does not include the ones in th archives.
+       * Get the added objects. Does not include the ones in the archives.
        */
       void get_objects (object_list& list) const;
 
@@ -971,22 +1026,22 @@ namespace rld
       void output_archive_files (std::ostream& out);
 
       /**
-       * Output archive files.
+       * Output object files.
        */
       void output_object_files (std::ostream& out);
 
     protected:
-
       /**
        * Input a path into the cache.
        */
       virtual void input (const std::string& path);
 
     private:
-      path::paths paths_;    //< The names of the files to process.
-      archives    archives_; //< The archive files.
-      objects     objects_;  //< The object files.
-      bool        opened;    //< The cache is open.
+      path::paths     paths_;              //< The names of the files to process.
+      archives        archives_;           //< The archive files.
+      objects         objects_;            //< The object files.
+      symbols::bucket archive_sym_bucket_; //< Storage for symbols indexed from archive symbol tables.
+      bool            opened;              //< The cache is open.
     };
 
     /**
@@ -994,12 +1049,12 @@ namespace rld
      *
      * @param in The input file.
      * @param out The output file.
-     * @param size The amount to copy. If 0 the whole on in is copied.
+     * @param size The amount to copy. If 0 the whole of in is copied.
      */
     void copy_file (image& in, image& out, size_t size = 0);
 
     /**
-     * Find the libraries given the list of libraries as bare name which
+     * Find the libraries given the list of libraries as bare names which
      * have 'lib' and '.a' added.
      */
     void find_libraries (path::paths& libraries,

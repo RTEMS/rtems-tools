@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, Chris Johns <chrisj@rtems.org>
+ * Copyright (c) 2018-2026, Chris Johns <chrisj@rtems.org>
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -18,248 +18,321 @@
  *
  * @ingroup rtems-ld
  *
- * @brief RTEMS Linker DWARF module manages the libdwarf interface.
- *
+ * @brief RTEMS Linker DWARF module provides access to DWARF debug information.
  */
 
 #if !defined (_RLD_DWARF_H_)
 #define _RLD_DWARF_H_
 
+#include <cstdint>
 #include <iostream>
+#include <list>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include <rld.h>
 #include <rld-dwarf-types.h>
+#include <elf_dwarf.h>
 
 namespace rld
 {
   namespace dwarf
   {
     /**
-     * Forward decls
+     * Forward declarations.
      */
     class sources;
     class debug_info_entry;
     class file;
 
     /**
-     * Address.
+     * Source location associated with a machine address.
      */
     class address
     {
     public:
-      address (const sources& source, dwarf_line& line);
+      /**
+       * Construct an address from a source file table and DWARF line entry.
+       */
+      address (const sources& source, const dwarf_line& line);
+
+      /**
+       * Copy an address binding it to a new source table.
+       */
       address (const address& orig, const sources& source);
+
+      /**
+       * Copy an address overriding the machine address.
+       */
       address (const address& orig, dwarf_address addr);
+
+      /**
+       * Copy constructor.
+       */
       address (const address& orig);
+
+      /**
+       * Default constructor (invalid address).
+       */
       address ();
+
+      /**
+       * Destructor.
+       */
       ~address ();
 
       /**
-       * Is this address valid?
+       * Return true if the address has a valid source file and line number.
        */
       bool valid () const;
 
       /**
-       * The location in the address space.
+       * Return the machine address.
        */
       dwarf_address location () const;
 
       /**
-       * Source file path. This is a full path.
+       * Return the source file path.
        */
       std::string path () const;
 
       /**
-       * Line number.
+       * Return the 1-based source line number.
        */
       int line () const;
 
       /**
-       * Is a begin statement?
+       * Return true if this address marks the beginning of a statement.
        */
       bool is_a_begin_statement () const;
 
       /**
-       * Is in a block?
+       * Return true if this address marks the beginning of a basic block.
        */
       bool is_in_a_block () const;
 
       /**
-       * Is an end sequence?
+       * Return true if this address marks the end of a line sequence.
        */
       bool is_an_end_sequence () const;
 
       /**
-       * Assigment operator.
+       * Assignment operator.
        */
       address& operator = (const address& rhs);
 
       /**
-       * Less than operator to allow sorting.
+       * Less-than comparison by machine address.
        */
       bool operator < (const address& rhs) const;
 
     private:
-
-      dwarf_address  addr;
-      sources const* source;
-      dwarf_unsigned source_index;
-      dwarf_signed   source_line;
-      bool           begin_statement;
-      bool           block;
-      bool           end_sequence;
+      dwarf_address  addr;            //< Machine address.
+      sources const* source;          //< Source file table.
+      dwarf_unsigned source_index;    //< Index in the source file table.
+      dwarf_signed   source_line;     //< Source line number.
+      bool           begin_statement; //< Statement boundary flag.
+      bool           block;           //< Basic block boundary flag.
+      bool           end_sequence;    //< End-of-sequence flag.
     };
 
     /**
-     * The addresses table is a vector sorted from low to high addresses..
+     * Container of source-mapped addresses.
      */
     typedef std::vector < address > addresses;
 
     /**
-     * Range, one entry in an address range container.
+     * A single DWARF address range entry.
      */
     class range
     {
     public:
+      /**
+       * Construct from a raw `dwarf_ranges` record.
+       */
       range (const dwarf_ranges* range);
+
+      /**
+       * Copy constructor.
+       */
       range (const range& orig);
+
+      /**
+       * Destructor.
+       */
       ~range ();
 
       /**
-       * Address 1 in the range.
+       * Start address (or base address for `DW_RANGES_ADDRESS_SELECTION`).
        */
       dwarf_unsigned addr1 () const;
+
+      /**
+       * End address (exclusive).
+       */
       dwarf_unsigned addr2 () const;
 
       /**
-       * Get the type of range.
+       * Range entry type.
        */
       dwarf_ranges_type type () const;
 
       /**
-       * Is the range the end?
+       * Return true if this is an empty range (`addr1 == addr2`).
+       */
+      bool empty () const;
+
+      /**
+       * Return true if this is the terminating `DW_RANGES_END` entry.
        */
       bool end () const;
 
       /**
-       * Is the range empty? See DWARF 2.17.3.
-       */
-      bool empty () const;
-
-      /**
-       * Assigment operator.
+       * Assignment operator.
        */
       range& operator = (const range& rhs);
 
       /**
-       * Dump the range.
+       * Dump the range to an output stream.
        */
       void dump (std::ostream& out) const;
 
     private:
-
-      const dwarf_ranges* range_;
+      const dwarf_ranges* range_; //< Pointer to underlying range record.
     };
 
+    /**
+     * Container of address ranges.
+     */
     typedef std::vector < range > ranges;
 
     /**
-     * Address ranges, is a range of addresses.
+     * Non-contiguous address range list loaded from `.debug_ranges`.
      */
     class address_ranges
     {
     public:
+      /**
+       * Construct an empty range list bound to a DWARF file.
+       */
       address_ranges (file& debug);
+
+      /**
+       * Construct and load ranges from a DIE's `DW_AT_ranges` attribute.
+       */
       address_ranges (debug_info_entry& die);
+
+      /**
+       * Construct and load ranges from a `.debug_ranges` offset.
+       */
       address_ranges (file& debug, dwarf_offset offset);
+
+      /**
+       * Copy constructor.
+       */
       address_ranges (const address_ranges& orig);
+
+      /**
+       * Destructor.
+       */
       ~address_ranges ();
 
       /**
-       * Load the ranges from the DIE.
+       * Load ranges from a DIE's `DW_AT_ranges` attribute.
        */
       bool load (debug_info_entry& die, bool error = true);
 
       /**
-       * Load the ranges from the debug info.
+       * Load ranges from a `.debug_ranges` section offset.
        */
       bool load (dwarf_offset offset, bool error = true);
 
       /**
-       * Get the container.
+       * Get the loaded range entries.
        */
       const ranges& get () const;
 
       /**
-       * Address range empty?
+       * Return true if no range entries were loaded.
        */
       bool empty () const;
 
       /**
-       * Assigment operator.
+       * Assignment operator.
        */
       address_ranges& operator = (const address_ranges& rhs);
 
       /**
-       * Dump the address ranges.
+       * Dump the range list to an output stream.
        */
       void dump (std::ostream& out) const;
 
     private:
-
-      file&         debug;
-      dwarf_offset  offset;
-      dwarf_ranges* dranges;
-      dwarf_signed  dranges_count;
-      ranges        ranges_;
+      file&                     debug;            //< Owning DWARF file.
+      dwarf_offset              offset;           //< Offset in `.debug_ranges`.
+      std::vector<dwarf_ranges> dranges_storage_; //< Backing storage for range records.
+      ranges                    ranges_;          //< Range wrapper objects.
     };
 
     /**
-     * Line addresses.
+     * Line number table rows for a compilation unit DIE.
      */
     class line_addresses
     {
     public:
+      /**
+       * Parse the `.debug_line` program referenced by @p die.
+       */
       line_addresses (file& debug, debug_info_entry& die);
+
+      /**
+       * Destructor.
+       */
       ~line_addresses ();
 
       /**
-       * Count of lines.
+       * Return the number of line table rows.
        */
       size_t count () const;
 
       /**
-       * Index operator.
+       * Index into the line table rows.
        */
-      dwarf_line& operator [] (const int index);
+      const dwarf_line& operator [] (const int index) const;
 
     private:
-
-      file&        debug;
-      dwarf_line*  lines;
-      dwarf_signed count_;
+      std::vector<dwarf_line> lines_; //< Decoded line table rows.
     };
 
     /**
-     * Sources.
-     *
-     * This is a CU table of sources. The address's contain an index to a
-     * string in this table.
+     * Source file table for a compilation unit (loaded lazily on first lookup).
      */
     class sources
     {
     public:
-      sources (file& debug, dwarf_offset die_offset);
+      /**
+       * Construct a source file table for a CU or DIE offset.
+       */
+      sources (file& debug, dwarf_offset die_offset, bool is_cu_offset = false);
+
+      /**
+       * Copy constructor.
+       */
       sources (const sources& orig);
+
+      /**
+       * Destructor.
+       */
       ~sources ();
 
       /**
-       * Index operator.
+       * Look up the source file path for 1-based file index @p index.
        */
       std::string operator [] (const int index) const;
 
       /**
-       * Deallocate.
+       * Release cached source file paths.
        */
       void dealloc ();
 
@@ -268,194 +341,272 @@ namespace rld
        */
       sources& operator = (sources&& rhs);
 
-    private:
+      /**
+       * Copy assignment operator.
+       */
+      sources& operator = (const sources& rhs);
 
-      file&        debug;
-      char**       source;
-      dwarf_signed count;
-      dwarf_offset die_offset;
+    private:
+      /**
+       * Load the `.debug_line` file table on first access.
+       */
+      void ensure_loaded () const;
+
+      file&                            debug;         //< Owning DWARF file.
+      mutable std::vector<std::string> source_;       //< Cached source paths.
+      dwarf_offset                     die_offset;    //< CU or DIE offset.
+      bool                             is_cu_offset_; //< True if die_offset is a CU offset.
+      mutable bool                     loaded_;       //< True once loaded.
     };
 
     /**
-     * Variable.
+     * A DWARF variable (`DW_TAG_variable`).
      */
     class variable
     {
     public:
-
+      /**
+       * Construct a variable from its DIE.
+       */
       variable (file& debug, debug_info_entry& die);
+
+      /**
+       * Copy constructor.
+       */
       variable (const variable& orig);
+
+      /**
+       * Destructor.
+       */
       ~variable ();
 
       /**
-       * Get the name of the variable.
+       * Variable name.
        */
       std::string name () const;
 
       /**
-       * Is the variable external?
+       * Return true if the variable has external linkage (`DW_AT_external`).
        */
       bool is_external () const;
 
       /**
-       * Is this just a declaration?
+       * Return true if the DIE is a non-defining declaration (`DW_AT_declaration`).
        */
       bool is_declaration () const;
 
       /**
-       * Size of the variable.
+       * Variable byte size.
        */
       size_t size () const;
 
       /**
-       * Assigment operator.
+       * Assignment operator.
        */
       variable& operator = (const variable& rhs);
 
       /**
-       * Dump the variable.
+       * Dump variable metadata to an output stream.
        */
       void dump (std::ostream& out) const;
 
     private:
-
-      file&          debug;
-      bool           external_;
-      bool           declaration_;
-      std::string    name_;
-      std::string    decl_file_;
-      dwarf_unsigned decl_line_;
+      file&          debug;        //< Owning DWARF file.
+      bool           external_;    //< External linkage flag.
+      bool           declaration_; //< Declaration-only flag.
+      std::string    name_;        //< Variable name.
+      std::string    decl_file_;   //< Declaration file.
+      dwarf_unsigned decl_line_;   //< Declaration line.
     };
 
+    /**
+     * Container of DWARF variables.
+     */
     typedef std::vector < variable > variables;
 
     /**
-     * Function.
+     * A DWARF subprogram, entry point, or inlined subroutine.
      */
     class function
     {
     public:
-
       /**
-       * The various inline states. See Table 3.4 DWARF 5 standard.
+       * DWARF inlining classification (`DW_AT_inline`).
        */
       enum inlined {
-        inl_not_inlined = 0,          /**< Not declared inline nore inlined. */
-        inl_inline = 1,               /**< Not declared inline but inlined. */
-        inl_declared_not_inlined = 2, /**< Declared inline but not inlined. */
-        inl_declared_inlined = 3      /**< Declared inline and inlined */
+        inl_not_inlined = 0,
+        inl_inline = 1,
+        inl_declared_not_inlined = 2,
+        inl_declared_inlined = 3
       };
 
+      /**
+       * Formal parameter name and resolved C/C++ type string.
+       */
+      struct parameter
+      {
+        std::string name; //< Parameter identifier (may be empty).
+        std::string type; //< Resolved type name.
+      };
+
+      /**
+       * Container of formal parameters.
+       */
+      typedef std::vector < parameter > parameters;
+
+      /**
+       * Construct a function from its DIE, resolving `DW_AT_abstract_origin`
+       * and `DW_AT_specification` references when present.
+       */
       function (file& debug, debug_info_entry& die);
+
+      /**
+       * Copy constructor.
+       */
       function (const function& orig);
+
+      /**
+       * Move constructor.
+       */
+      function (function&& orig) noexcept;
+
+      /**
+       * Destructor.
+       */
       ~function ();
 
       /**
-       * Get the name of the function.
+       * Function name (demangled from `linkage_name` if `DW_AT_name` is absent).
        */
       std::string name () const;
 
       /**
-       * Get the linkage name of the function.
+       * Mangled linkage name (`DW_AT_linkage_name`).
        */
       std::string linkage_name () const;
 
       /**
-       * Get the ranges for the funcion, if empty the PC low and PC high values
-       * will be valid.
+       * Resolved return type name (defaults to `"void"`).
+       */
+      std::string return_type () const;
+
+      /**
+       * Formal parameter list (loaded lazily on demand).
+       */
+      const parameters& get_parameters () const;
+
+      /**
+       * Return true if the function accepts variadic arguments (`...`).
+       */
+      bool is_variadic () const;
+
+      /**
+       * Address ranges covered by this function.
        */
       const address_ranges& get_ranges () const;
 
       /**
-       * Get the PC low address, valid if ranges is empty.
+       * Lowest machine code address of the function.
        */
       dwarf_unsigned pc_low () const;
 
       /**
-       * Get the PC high address, valid if ranges is empty.
+       * Highest machine code address of the function.
        */
       dwarf_unsigned pc_high () const;
 
       /**
-       * Does the function have an entry PC?
+       * Return true if `DW_AT_entry_pc` is present.
        */
       bool has_entry_pc () const;
 
       /**
-       * Does the function have machine code in the image?
+       * Return true if the function has concrete machine code bounds.
        */
       bool has_machine_code () const;
 
       /**
-       * Is the function external?
+       * Return true if the function has external linkage (`DW_AT_external`).
        */
       bool is_external () const;
 
       /**
-       * Is this just a declaration?
+       * Return true if the DIE is a declaration (`DW_AT_declaration`).
        */
       bool is_declaration () const;
 
       /**
-       * Is the function inlined?
+       * Return true if `DW_AT_inline` indicates an inlined function.
        */
       bool is_inlined () const;
 
       /**
-       * Get the inlined state.
+       * Return the raw `DW_AT_inline` classification.
        */
       inlined get_inlined () const;
 
       /**
-       * Get the call file of the inlined function.
+       * Call-site file for inlined subroutines (`DW_AT_call_file`).
        */
       std::string call_file () const;
 
       /**
-       * Is the address inside the function.
+       * Return true if @p addr falls within `[pc_low(), pc_high()]`.
        */
       bool inside (dwarf_address addr) const;
 
       /**
-       * Size of the function.
+       * Total machine code size in bytes across all ranges.
        */
       size_t size () const;
 
       /**
-       * Assigment operator.
+       * Assignment operator.
        */
       function& operator = (const function& rhs);
 
       /**
-       * Dump the function.
+       * Dump function metadata to an output stream.
        */
       void dump (std::ostream& out) const;
 
     private:
+      /**
+       * Lazily decode return type and formal parameters from `sig_die_offset_`.
+       */
+      void ensure_signature_loaded () const;
 
-      file&          debug;
-      bool           machine_code_;
-      bool           external_;
-      bool           declaration_;
-      bool           prototyped_;
-      dwarf_unsigned inline_;
-      dwarf_unsigned entry_pc_;
-      bool           has_entry_pc_;
-      dwarf_unsigned pc_low_;
-      dwarf_unsigned pc_high_;
-      address_ranges ranges_;
-      std::string    name_;
-      std::string    linkage_name_;
-      std::string    decl_file_;
-      dwarf_unsigned decl_line_;
-      std::string    call_file_;
-      dwarf_unsigned call_line_;
+      file&               debug;            //< Owning DWARF file.
+      bool                machine_code_;    //< True if concrete PC bounds exist.
+      bool                external_;        //< External linkage flag.
+      bool                declaration_;     //< Declaration-only flag.
+      bool                prototyped_;      //< Prototyped flag.
+      mutable bool        variadic_;        //< True if DW_TAG_unspecified_parameters exists.
+      mutable bool        sig_loaded_;      //< True once signature DIE has been decoded.
+      dwarf_offset        sig_die_offset_;  //< DIE offset holding type & parameter children.
+      dwarf_unsigned      inline_;          //< DW_AT_inline value.
+      dwarf_unsigned      entry_pc_;        //< DW_AT_entry_pc value.
+      bool                has_entry_pc_;    //< True if entry_pc_ is valid.
+      dwarf_unsigned      pc_low_;          //< Low PC address.
+      dwarf_unsigned      pc_high_;         //< High PC address.
+      address_ranges      ranges_;          //< Non-contiguous ranges.
+      mutable std::string name_;            //< Function name.
+      std::string         linkage_name_;    //< Mangled linkage name.
+      mutable std::string return_type_;     //< Return type name.
+      mutable parameters  parameters_;      //< Formal parameters.
+      std::string         decl_file_;       //< Declaration file.
+      dwarf_unsigned      decl_line_;       //< Declaration line.
+      std::string         call_file_;       //< Inlined call file.
+      dwarf_unsigned      call_line_;       //< Inlined call line.
     };
 
+    /**
+     * Container of DWARF functions.
+     */
     typedef std::vector < function > functions;
 
     /**
-     * Worker to sort the functions.
+     * Comparator for sorting @ref function objects by name, size, or address.
      */
     struct function_compare
     {
@@ -469,181 +620,198 @@ namespace rld
       const sort_by by;
 
       bool operator () (const function& a, const function& b) const;
-
       function_compare (sort_by by = fc_by_name);
     };
 
     /**
-     * Debug Information Element (DIE).
-     *
-     * This class clean up and deallocations a DIE when it desctructs.
+     * Wrapper around a DWARF Debug Information Entry (DIE).
      */
     class debug_info_entry
     {
     public:
       /**
-       * Construct the DIE, we need to be careful not to share the DIE pointer.
+       * Construct an empty DIE wrapper.
        */
       debug_info_entry (file& debug);
-      debug_info_entry (file& debug, dwarf_die& die);
+
+      /**
+       * Construct a wrapper from a raw `dwarf_die` pointer.
+       */
+      debug_info_entry (file& debug, dwarf_die die);
+
+      /**
+       * Construct a wrapper by resolving a `.debug_info` section offset.
+       */
       debug_info_entry (file& debug, dwarf_offset offset);
+
+      /**
+       * Copy constructor.
+       */
       debug_info_entry (const debug_info_entry& orig);
 
       /**
-       * Destruct and clean up.
+       * Destructor.
        */
       ~debug_info_entry ();
 
       /**
-       * Is the DIE valid?
+       * Return true if the DIE pointer and offset are valid.
        */
       bool valid (bool fatal = true) const;
 
       /**
-       * Get the DIE.
+       * Return the underlying raw `dwarf_die` pointer.
        */
       dwarf_die get () const;
 
       /**
-       * Casting operators to get the DIE.
+       * Implicit conversion to raw `dwarf_die`.
        */
-      operator dwarf_die& ();
-      operator dwarf_die* ();
+      operator dwarf_die () const { return die; }
 
       /**
-       * Assignment operators.
+       * Copy assignment operator.
        */
-      debug_info_entry& operator = (debug_info_entry& rhs);
+      debug_info_entry& operator = (const debug_info_entry& rhs);
+
+      /**
+       * Rebind this wrapper to a new `.debug_info` offset.
+       */
       debug_info_entry& operator = (dwarf_offset offset);
 
       /**
-       * Compare operators.
+       * Equality comparison against another wrapper.
        */
-      bool operator == (debug_info_entry& rhs) const;
+      bool operator == (const debug_info_entry& rhs) const;
+
+      /**
+       * Equality comparison against a raw `dwarf_die`.
+       */
       bool operator == (const dwarf_die rhs) const;
 
       /**
-       * Get the tag.
+       * Return the DWARF tag (`DW_TAG_*`).
        */
       dwarf_tag tag ();
 
       /**
-       * Get the offset.
+       * Return the `.debug_info` offset of this DIE.
        */
       dwarf_offset offset ();
 
       /**
-       * Get the low PC.
+       * Read `DW_AT_low_pc`.
        */
       bool get_lowpc (dwarf_address& addr, bool error = false) const;
 
       /**
-       * Get the high PC.
+       * Read `DW_AT_high_pc`, setting @p is_address if encoded as an address
+       * rather than an offset from `low_pc`.
        */
       bool get_highpc (dwarf_address& addr,
                        bool&          is_address,
                        bool           error = false) const;
 
       /**
-       * Get an attribute.
+       * Look up raw attribute @p attr on this DIE.
        */
       bool attribute (dwarf_attr       attr,
                       dwarf_attribute& value,
                       bool             error = true) const;
 
       /**
-       * Get a flag.
+       * Look up boolean attribute @p attr on this DIE.
        */
       bool attribute (dwarf_attr  attr,
                       dwarf_bool& value,
                       bool        error = true) const;
 
       /**
-       * Get an unsigned attribute.
+       * Look up unsigned integer attribute @p attr on this DIE.
        */
       bool attribute (dwarf_attr      attr,
                       dwarf_unsigned& value,
                       bool            error = true) const;
 
       /**
-       * Get a string attribute.
+       * Look up string attribute @p attr on this DIE.
        */
       bool attribute (dwarf_attr   attr,
                       std::string& value,
                       bool         error = true) const;
 
       /**
-       * Get source lines. Returns the CU line table with all columns.
-       *
-       * You need to clean this up.
+       * Recursively reconstruct a C/C++ type name for this DIE (chasing
+       * pointers, const/volatile/restrict qualifiers, typedefs, structs, etc.).
        */
-      bool source_lines (dwarf_line*&  lines,
-                         dwarf_signed& linecount) const;
+      std::string type_name (int depth = 0) const;
 
       /**
-       * Get the source files. This is a table of source files in a CU
+       * Decode `.debug_line` rows referenced by `DW_AT_stmt_list`.
        */
-      void source_files (char**&       source,
-                         dwarf_signed& sourcecount) const;
+      bool source_lines (std::vector<dwarf_line>& lines) const;
 
       /**
-       * Get the ranges.
+       * Decode `.debug_line` source file paths referenced by `DW_AT_stmt_list`.
        */
-      bool ranges (dwarf_ranges*& ranges, dwarf_signed& rangescount) const;
+      void source_files (std::vector<std::string>& sources) const;
 
       /**
-       * Get the child.
+       * Decode `.debug_ranges` entries referenced by `DW_AT_ranges`.
+       */
+      bool ranges (std::vector<dwarf_ranges>& ranges) const;
+
+      /**
+       * Set @p child_die to the first child of this DIE in O(1) time.
        */
       bool get_child (debug_info_entry& child_die);
 
       /**
-       * Has a child?
+       * Return true if this DIE has at least one child.
        */
       bool has_child () const;
 
       /**
-       * Get the silbing
+       * Set @p sibling_die to the next sibling of this DIE in O(1) time.
        */
       bool get_sibling (debug_info_entry& sibling_die);
 
       /**
-       * Has a silbing?
+       * Return true if this DIE has a next sibling.
        */
       bool has_sibling () const;
 
       /**
-       * Get the debug info for this DIE.
+       * Return the owning DWARF @ref file.
        */
       file& get_debug () const;
 
       /**
-       * deallocate the DIE.
+       * Reset the internal DIE pointer.
        */
       void dealloc ();
 
       /**
-       * Dump this DIE.
+       * Dump a single-line summary of this DIE.
        */
       void dump (std::ostream& out,
                  std::string   prefix,
                  bool          newline = true);
 
     private:
-
       /**
-       * Update the internal DIE and offset values.
+       * Resolve `die` and `tag_` from `offset_`.
        */
       void update ();
 
-      file&        debug;
-      dwarf_die    die;
-      dwarf_tag    tag_;
-      dwarf_offset offset_;
-
+      file&        debug;   //< Owning DWARF file.
+      dwarf_die    die;     //< Raw DIE pointer.
+      dwarf_tag    tag_;    //< Cached DWARF tag.
+      dwarf_offset offset_; //< Offset in `.debug_info`.
     };
 
     /**
-     * Dump the DIE and all it's children and siblings.
+     * Recursively dump the children of @p die.
      */
     void die_dump_children (debug_info_entry& die,
                             std::ostream&     out,
@@ -652,7 +820,7 @@ namespace rld
                             int               nesting = 0);
 
     /**
-     * Dump the DIE and all it's children and siblings.
+     * Recursively dump @p die and its siblings/children.
      */
     void die_dump (debug_info_entry& die,
                    std::ostream&     out,
@@ -661,275 +829,376 @@ namespace rld
                    int               nesting = 0);
 
     /**
-     * Compilation Unit.
+     * A DWARF compilation unit (`DW_TAG_compile_unit`).
      */
     class compilation_unit
     {
     public:
+      /**
+       * Construct a compilation unit from its root DIE and unit offset.
+       */
       compilation_unit (file&             debug,
                         debug_info_entry& die,
-                        dwarf_offset      offset);
+                        dwarf_unsigned    offset);
+
+      /**
+       * Construct a compilation unit lazily from its `.debug_info` unit offset.
+       */
+      compilation_unit (file&        debug,
+                        dwarf_offset cu_offset);
+
+      /**
+       * Copy constructor.
+       */
       compilation_unit (const compilation_unit& orig);
+
+      /**
+       * Destructor.
+       */
       ~compilation_unit ();
 
       /**
-       * Load the types.
+       * Load types in this compilation unit.
        */
       void load_types ();
 
       /**
-       * Load the variables.
+       * Load variables in this compilation unit.
        */
       void load_variables ();
 
       /**
-       * Load the functions.
+       * Load subprograms and inlined subroutines in this compilation unit.
        */
       void load_functions ();
 
       /**
-       * Name of the CU.
+       * Compilation unit source file name (`DW_AT_name`).
        */
       std::string name () const;
 
       /**
-       * Producer of the CL, the tool that compiled it.
+       * Compiler producer string (`DW_AT_producer`).
        */
       std::string producer () const;
 
       /**
-       * The low PC value, 0 if there is no attribute.
+       * Lowest PC address covered by this compilation unit.
        */
       unsigned int pc_low () const;
 
       /**
-       * The high PC value, ~0 if there is no attribute.
+       * Highest PC address covered by this compilation unit.
        */
       unsigned int pc_high () const;
 
       /**
-       * The addresses associated with this compilation unit.
+       * Sorted source-mapped line addresses for this compilation unit.
        */
       const addresses& get_addresses () const;
 
       /**
-       * Get the source and line for an address. If the address does not match
-       * false is returned the file is set to 'unknown' and the line is set to
-       * 0.
+       * Resolve machine address @p addr to a source file and line.
        */
       bool get_source (const dwarf_address addr,
                        address&            addr_line);
 
       /**
-       * Get the functions.
+       * Return all functions in this compilation unit (loaded on demand).
        */
       functions& get_functions ();
 
       /**
-       * Is the address inside the CU? If the PC low and high attributes are
-       * valid they are used or the lines are checked.
+       * Return true if @p addr lies within `[pc_low(), pc_high())`.
        */
       bool inside (dwarf_unsigned addr) const;
 
       /**
-       * Copy assignment operator.
+       * Assignment operator.
        */
       compilation_unit& operator = (const compilation_unit& rhs);
 
       /**
-       * Output the DIE tree.
+       * Dump the DIE tree of this compilation unit.
        */
       void dump_die (std::ostream&     out,
                      const std::string prefix = " ",
                      int               depth = -1);
 
     private:
+      /**
+       * Return the root `DW_TAG_compile_unit` DIE.
+       */
+      debug_info_entry root_die () const;
 
+      /**
+       * Lazily load CU attributes and PC bounds.
+       */
+      void ensure_cu_loaded () const;
+
+      /**
+       * Lazily decode the `.debug_line` table for this CU.
+       */
+      void ensure_lines_loaded () const;
+
+      /**
+       * Recursively collect variable DIEs.
+       */
       void load_variables (debug_info_entry& die);
+
+      /**
+       * Recursively collect function DIEs.
+       */
       void load_functions (debug_info_entry& die);
 
-      file&          debug;       ///< The DWARF debug handle.
-      dwarf_unsigned offset_;     ///< The CU offset in .debug_info
-      std::string    name_;       ///< The name of the CU.
-      std::string    producer_;   ///< The producer of the CU.
-      dwarf_unsigned pc_low_;     ///< The PC low address
-      dwarf_unsigned pc_high_;    ///< The PC high address.
-      address_ranges ranges_;     ///< Non-continous address range.
-
-      dwarf_offset   die_offset;  ///< The offset of the DIE in the image.
-
-      sources        source_;     ///< Sources table for this CU.
-      addresses      addr_lines_; ///< Address table.
-
-      functions      functions_;  ///< The functions in the CU.
+      file&                  debug;             //< Owning DWARF file.
+      dwarf_unsigned         offset_;           //< CU header offset in `.debug_info`.
+      mutable bool           cu_loaded_;        //< True once CU attributes are loaded.
+      mutable bool           lines_loaded_;     //< True once line table is decoded.
+      bool                   functions_loaded_; //< True once functions are loaded.
+      bool                   variables_loaded_; //< True once variables are loaded.
+      mutable std::string    name_;             //< CU name.
+      mutable std::string    producer_;         //< Compiler producer string.
+      mutable dwarf_unsigned pc_low_;           //< Low PC bound.
+      mutable dwarf_unsigned pc_high_;          //< High PC bound.
+      mutable address_ranges ranges_;           //< CU address ranges.
+      mutable dwarf_offset   die_offset;        //< Root DIE offset.
+      mutable sources        source_;           //< Source file table.
+      mutable addresses      addr_lines_;       //< Sorted line addresses.
+      functions              functions_;        //< Loaded functions.
     };
 
+    /**
+     * Container of compilation units.
+     */
     typedef std::list < compilation_unit > compilation_units;
 
     /**
-     * A source and flags.
+     * Source file and compiler flags extracted from `DW_AT_producer`.
      */
     struct source_flags
     {
-      std::string  source;  ///< The source file.
-      rld::strings flags;   ///< the flags used to build the code.
-
+      std::string  source; //< Source file path.
+      rld::strings flags;  //< Compiler flags.
       source_flags (const std::string& source);
     };
 
+    /**
+     * Container of @ref source_flags records.
+     */
     typedef std::vector < source_flags > sources_flags;
 
     /**
-     * Worker to sort the sources.
+     * Comparator for sorting @ref source_flags by full path or basename.
      */
     struct source_flags_compare
     {
       const bool by_basename;
-
       bool operator () (const source_flags& a, const source_flags& b) const;
-
       source_flags_compare (bool by_basename = true);
     };
 
     /**
-     * A container of producers and the source they build.
+     * Compiler producer string and the source files built with it.
      */
     struct producer_source
     {
-      std::string   producer; ///< The producer
-      sources_flags sources;  ///< The sources built by the producer with
-                              ///  flags.
-
+      std::string   producer; //< Compiler producer banner.
+      sources_flags sources;  //< Sources built with this producer.
       producer_source (const std::string& producer);
       producer_source ();
     };
 
+    /**
+     * Container of @ref producer_source records.
+     */
     typedef std::list < producer_source > producer_sources;
 
     /**
-     * A DWARF file.
+     * DWARF debug session bound to a read-only `rld::elf::file`.
      */
     class file
     {
     public:
-     /**
-       * Construct an DWARF file.
+      /**
+       * Cached compilation unit header, flat DIE array, and O(1) child/sibling
+       * navigation tables.
+       */
+      struct cu_index_entry
+      {
+        rtems::binfmt::dwarf_cu               header;          //< CU header.
+        std::vector<rtems::binfmt::dwarf_die> dies;            //< Flat depth-first DIEs.
+        std::vector<int32_t>                  child_indices;   //< First-child index per DIE.
+        std::vector<int32_t>                  sibling_indices; //< Next-sibling index per DIE.
+        bool                                  dies_loaded{false}; //< True once DIEs are parsed.
+      };
+
+      /**
+       * Construct an uninitialised DWARF file.
        */
       file ();
 
       /**
-       * Destruct the DWARF file object.
+       * Destruct the DWARF file and end any active session.
        */
       ~file ();
 
       /**
-       * Begin using the DWARF information in an ELF file.
-       *
-       * @param elf The ELF file.
+       * Begin a DWARF debug session on an open read-only @p elf file.
        */
       void begin (rld::elf::file& elf);
 
       /**
-       * End using the DWARF file.
+       * End the DWARF debug session and release cached DIEs.
        */
       void end ();
 
       /**
-       * Load the DWARF debug information.
+       * Parse compilation unit headers and populate the compilation unit list.
        */
       void load_debug ();
 
       /**
-       * Load the DWARF type information.
+       * Load types across all compilation units.
        */
       void load_types ();
 
       /**
-       * Load the DWARF functions information.
+       * Load functions across all compilation units.
        */
       void load_functions ();
 
       /**
-       * Load the DWARF variables information.
+       * Load variables across all compilation units.
        */
       void load_variables ();
 
       /**
-       * Get the source location given an address.
+       * Resolve machine address @p address to a source file and line number.
        */
       bool get_source (const unsigned int address,
                        std::string&       source_file,
                        int&               source_line);
 
       /**
-       * Get the producer sources from the compilation units.
+       * Collect compiler producer strings and source files across all CUs.
        */
       void get_producer_sources (producer_sources& producers);
 
       /**
-       * Get the variable given a name. Raises an exception if not found.
+       * Look up a global variable by name.
        */
       variable& get_variable (std::string& name);
 
       /**
-       * Does the function exist.
+       * Return true if a function with @p name exists.
        */
-      bool function_valid (std::string&name);
+      bool function_valid (std::string& name);
 
       /**
-       * Get the function given a name. Raises an exception if not found.
+       * Look up a function by name.
        */
       function& get_function (std::string& name);
 
       /**
-       * Get the function given an address.
+       * Look up the function enclosing machine address @p address.
        */
       bool get_function (const unsigned int address,
                          std::string&       name);
 
       /**
-       * Get the DWARF debug information reference.
+       * Return the underlying `rtems::binfmt::dwarf_context` pointer.
        */
-      dwarf& get_debug ();
+      dwarf get_debug ();
 
       /**
-       * Get the compilation units.
+       * Return the list of compilation units.
        */
       compilation_units& get_cus ();
 
-      /*
-       * The DWARF debug conversion operator.
+      /**
+       * Implicit conversion to `dwarf` context pointer.
        */
       operator dwarf () { return get_debug (); }
 
       /**
-       * Get the name of the file.
+       * Return the underlying ELF file name.
        */
       const std::string& name () const;
 
       /**
-       * Dump the DWARF data.
+       * Dump DWARF debug info to @p out.
        */
       void dump (std::ostream&     out,
                  const std::string prefix = " ",
                  int               depth = -1);
 
-    private:
+      /**
+       * Dump readelf-style `.debug_info` and/or `.debug_line` traces.
+       */
+      void dump_trace (std::ostream& out,
+                       bool          info = true,
+                       bool          lines = true) const;
 
       /**
-       * Check if the file is usable. Throw an exception if not.
-       *
-       * @param where Where the check is performed.
+       * Return the indexed compilation unit entries.
+       */
+      const std::vector<cu_index_entry>& cu_entries () const { return cu_entries_; }
+
+      /**
+       * Find the root DIE for the compilation unit at @p cu_offset.
+       */
+      const rtems::binfmt::dwarf_die* find_cu_root_die (dwarf_offset cu_offset) const;
+
+      /**
+       * Binary-search a DIE by its `.debug_info` offset.
+       */
+      const rtems::binfmt::dwarf_die* find_die (dwarf_offset offset) const;
+
+      /**
+       * Return the first child DIE of @p parent in O(1) time.
+       */
+      const rtems::binfmt::dwarf_die* find_child_die (const rtems::binfmt::dwarf_die* parent) const;
+
+      /**
+       * Return the next sibling DIE of @p current in O(1) time.
+       */
+      const rtems::binfmt::dwarf_die* find_sibling_die (const rtems::binfmt::dwarf_die* current) const;
+
+      /**
+       * Binary-search the compilation unit containing `.debug_info` offset @p offset.
+       */
+      const cu_index_entry* find_cu_for_die (dwarf_offset offset) const;
+
+    private:
+      /**
+       * Verify that `begin()` has been called.
        */
       void check (const char* where) const;
 
-      dwarf           debug;   ///< The libdwarf debug data
-      rld::elf::file* elf_;    ///< The libelf reference used to access the
-                               ///  DWARF data.
+      /**
+       * Validate DWARF CU headers (version, address size, lengths).
+       */
+      void validate_format () const;
 
-      compilation_units cus;   ///< Image's compilation units
+      /**
+       * Parse compilation unit headers on demand.
+       */
+      void ensure_cu_headers () const;
+
+      /**
+       * Parse DIEs and build O(1) child/sibling index tables for @p entry on demand.
+       */
+      const cu_index_entry* ensure_cu_dies (const cu_index_entry& entry) const;
+
+      std::optional<rtems::binfmt::dwarf_context> ctx_;               //< DWARF section context.
+      mutable std::vector<cu_index_entry>         cu_entries_;        //< Indexed CUs.
+      mutable bool                                cu_headers_loaded_{false}; //< True once CU headers parsed.
+      bool                                        functions_loaded_{false};  //< True once functions loaded.
+      bool                                        variables_loaded_{false};  //< True once variables loaded.
+      rld::elf::file*                             elf_;               //< Associated ELF file.
+      compilation_units                           cus;                //< Compilation units.
     };
-
   }
 }
 

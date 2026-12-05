@@ -70,7 +70,7 @@ def build(bld):
     conf['warningflags'] = ['-Wall', '-Wextra', '-pedantic']
     conf['optflags'] = bld.env.C_OPTS
     conf['cflags'] = ['-pipe', '-g'] + conf['optflags']
-    conf['cxxflags'] = ['-pipe', '-g', '--std=c++11'] + conf['optflags']
+    conf['cxxflags'] = ['-pipe', '-g', '--std=c++23'] + conf['optflags']
     conf['linkflags'] = ['-g']
 
     #
@@ -152,6 +152,18 @@ def build(bld):
     #
     bld.program(target = 'rtems-rap',
                 source = ['rtems-rapper.cpp'],
+                defines = defines,
+                includes = ['.'] + conf['includes'],
+                cflags = conf['cflags'] + conf['warningflags'],
+                cxxflags = conf['cxxflags'] + conf['warningflags'],
+                linkflags = conf['linkflags'],
+                use = modules)
+
+    #
+    # Build the readelf utility.
+    #
+    bld.program(target = 'rtems-readelf',
+                source = ['rtems-readelf.cpp'],
                 defines = defines,
                 includes = ['.'] + conf['includes'],
                 cflags = conf['cflags'] + conf['warningflags'],

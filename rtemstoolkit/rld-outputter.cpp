@@ -165,7 +165,7 @@ namespace rld
                        0,
                        script.length ());
 
-      md.add_data (ELF_T_BYTE,
+      md.add_data (elf::ELF_T_BYTE,
                    1,
                    script.length (),
                    (void*) script.c_str ());

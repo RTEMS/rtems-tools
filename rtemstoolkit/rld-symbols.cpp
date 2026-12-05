@@ -71,6 +71,7 @@ namespace rld
 
     symbol::symbol ()
       : index_ (-1),
+        demangled_ready_ (true),
         object_ (0),
         references_ (0)
     {
@@ -83,14 +84,13 @@ namespace rld
                     const elf::elf_sym& esym)
       : index_ (index),
         name_ (name),
+        demangled_ready_ (false),
         object_ (&object),
         esym_ (esym),
         references_ (0)
     {
       if (!object_)
         throw rld_error_at ("object pointer is 0");
-      if (!demangle_name (name_, demangled_))
-        demangled_ = name_;
     }
 
     symbol::symbol (int                 index,
@@ -98,18 +98,18 @@ namespace rld
                     const elf::elf_sym& esym)
       : index_ (index),
         name_ (name),
+        demangled_ready_ (false),
         object_ (0),
         esym_ (esym),
         references_ (0)
     {
-      if (!demangle_name (name_, demangled_))
-        demangled_ = name_;
     }
 
     symbol::symbol (const std::string&  name,
                     const elf::elf_addr value)
       : index_ (-1),
         name_ (name),
+        demangled_ready_ (false),
         object_ (0),
         references_ (0)
     {
@@ -121,6 +121,7 @@ namespace rld
                     const elf::elf_addr value)
       : index_ (-1),
         name_ (name),
+        demangled_ready_ (false),
         object_ (0),
         references_ (0)
     {
@@ -143,13 +144,19 @@ namespace rld
     const std::string&
     symbol::demangled () const
     {
+      if (!demangled_ready_)
+      {
+        demangled_ready_ = true;
+        if (!demangle_name (name_, demangled_))
+          demangled_ = name_;
+      }
       return demangled_;
     }
 
     bool
     symbol::is_cplusplus () const
     {
-      return symbols::is_cplusplus (name_);
+      return demangled () != name_;
     }
 
     bool
