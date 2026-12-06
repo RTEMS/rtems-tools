@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014-2015, Chris Johns <chrisj@rtems.org>
+ * Copyright (c) 2014-2026, Chris Johns <chrisj@rtems.org>
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -45,8 +45,11 @@
 #include <rld.h>
 #include <rld-cc.h>
 #include <rld-config.h>
+#include <rld-dwarf.h>
+#include <rld-files.h>
 #include <rld-process.h>
 #include <rld-rtems.h>
+#include <rld-symbols.h>
 
 #ifndef HAVE_KILL
 #define kill(p,s) raise(s)
@@ -111,9 +114,9 @@ namespace rld
       signature ();
 
       /**
-       * Construct the signature loading it from the configuration.
+       * Construct the signature loading it from DWARF function data.
        */
-      signature (const rld::config::record& record);
+      signature (const rld::dwarf::function& func);
 
       /**
        * Has the signature got a return value ?
@@ -137,24 +140,23 @@ namespace rld
     typedef std::map < std::string, signature > signatures;
 
     /**
-     * A function is list of function signatures headers and defines that allow
-     * a function to be wrapped.
+     * A function section defines headers and defines required to compile
+     * wrappers for a set of traced functions.
      */
     struct function
     {
-      std::string  name;        /**< The name of this wrapper. */
-      rld::strings headers;     /**< Include statements. */
-      rld::strings defines;     /**< Define statements. */
-      signatures   signatures_; /**< Signatures in this function. */
+      std::string  name;    /**< The name of this wrapper section. */
+      rld::strings headers; /**< Include statements. */
+      rld::strings defines; /**< Define statements. */
 
       /**
-       * Load the function.
+       * Load the function section.
        */
       function (rld::config::config& config,
                 const std::string&   name);
 
       /**
-       * Dump the function.
+       * Dump the function section.
        */
       void dump (std::ostream& out) const;
     };
@@ -218,6 +220,11 @@ namespace rld
                  const std::string&   section);
 
       /**
+       * Load function signatures from an ELF file's DWARF debug information.
+       */
+      void load_dwarf (rld::elf::file& elf);
+
+      /**
        * Process any script based options.
        */
       void load_options (rld::config::config&        config,
@@ -257,6 +264,11 @@ namespace rld
        * Get option from the options section.
        */
       const std::string get_option (const std::string& name) const;
+
+      /**
+       * Find a signature by function name from DWARF data.
+       */
+      const signature& find_signature (const std::string& name) const;
 
       /**
        * Generate the wrapper object file.
@@ -309,11 +321,6 @@ namespace rld
                                const std::string& index);
 
       /**
-       * Find the function given a name.
-       */
-      const function& find_function (const std::string& name) const;
-
-      /**
        * Get the traces.
        */
       const rld::strings& get_traces () const;
@@ -325,14 +332,15 @@ namespace rld
 
     private:
 
-      std::string  name;          /**< The name of the trace. */
-      rld::strings defines;       /**< Define statements. */
-      rld::strings enables;       /**< The default enabled functions. */
-      rld::strings triggers;      /**< The default trigger functions. */
-      rld::strings traces;        /**< The functions to trace. */
-      options      options_;      /**< The options. */
-      functions    functions_;    /**< The functions that can be traced. */
-      generator    generator_;    /**< The tracer's generator. */
+      std::string  name;              /**< The name of the trace. */
+      rld::strings defines;           /**< Define statements. */
+      rld::strings enables;           /**< The default enabled functions. */
+      rld::strings triggers;          /**< The default trigger functions. */
+      rld::strings traces;            /**< The functions to trace. */
+      options      options_;          /**< The options. */
+      functions    functions_;        /**< The function headers and defines. */
+      signatures   dwarf_signatures_; /**< Signatures extracted from DWARF. */
+      generator    generator_;        /**< The tracer's generator. */
     };
 
     /**
@@ -349,6 +357,11 @@ namespace rld
       void load_config (const std::string& name,
                         const std::string& trace,
                         const std::string& path);
+
+      /**
+       * Load DWARF debug information from input object files and archives.
+       */
+      void load_dwarf (const std::string& ld_cmd);
 
       /**
        * Generate the C file.
@@ -375,9 +388,11 @@ namespace rld
     private:
 
       rld::config::config    config;     /**< User configuration. */
+      rld::files::cache      cache;      /**< Input object/archive cache. */
+      rld::symbols::table    symbols;    /**< Symbol table for cached files. */
       tracer                 tracer_;    /**< The tracer */
-      rld::process::tempfile c; /**< The C wrapper file */
-      rld::process::tempfile o; /**< The wrapper object file */
+      rld::process::tempfile c;          /**< The C wrapper file */
+      rld::process::tempfile o;          /**< The wrapper object file */
     };
 
     /**
@@ -421,41 +436,30 @@ namespace rld
     {
     }
 
-    signature::signature (const rld::config::record& record)
+    signature::signature (const rld::dwarf::function& func)
     {
-      /*
-       * There can only be one function signature in the configuration.
-       */
-      if (!record.single ())
-        throw rld::error ("duplicate", "signature: " + record.name);
+      name = func.name ();
+      ret = func.return_type ();
 
-      name = record.name;
-
-      /*
-       * Signatures are defined as the return value then the arguments
-       * delimited by a comma and white space. No checking is made of the
-       * return value or arguments.
-       */
-      rld::strings si;
-      rld::config::parse_items (record, si);
-
-      if (si.size () == 0)
-        throw rld::error ("no return value", "signature: " + name);
-      if (si.size () == 1)
-          throw rld::error ("no arguments", "signature: " + name);
-
-      ret = si[0];
-      args.resize (si.size () - 1);
-      std::copy (si.begin ()  + 1, si.end (), args.begin ());
+      const rld::dwarf::function::parameters& params = func.get_parameters ();
+      if (params.empty ())
+      {
+        args.push_back ("void");
+      }
+      else
+      {
+        for (rld::dwarf::function::parameters::const_iterator pi = params.begin ();
+             pi != params.end ();
+             ++pi)
+        {
+          args.push_back ((*pi).type);
+        }
+      }
     }
 
     bool
     signature::has_ret () const
     {
-      /*
-       * @todo Need to define as part of the function signature if ret
-       *       processing is required.
-       */
       return ret != "void";
     }
 
@@ -463,8 +467,8 @@ namespace rld
     signature::has_args () const
     {
       if (args.empty ())
-          return false;
-      return ((args.size() == 1) && (args[0] == "void")) ? false : true;
+        return false;
+      return ((args.size () == 1) && (args[0] == "void")) ? false : true;
     }
 
     const std::string
@@ -496,17 +500,13 @@ namespace rld
       : name (name)
     {
       /*
-       * A function section optionally contain one or more records of:
+       * A function section optionally contains one or more records of:
        *
-       * # headers     A list of sections containing headers or header records.
-       * # header      A list of include string that are single or double quoted.
-       * # defines     A list of sections containing defines or define record.
-       * # defines     A list of define string that are single or double quoted.
-       * # signatures  A list of section names of signatures.
-       * # includes    A list of files to include.
-       *
-       * @note The quoting and list spliting is a little weak because a delimiter
-       *       in a quote should not be seen as a delimiter.
+       * # headers  A list of sections containing headers or header records.
+       * # header   A list of include strings that are single or double quoted.
+       * # defines  A list of sections containing defines or define records.
+       * # define   A list of define strings that are single or double quoted.
+       * # include  A list of files to include.
        */
       const rld::config::section& section = config.get_section (name);
 
@@ -514,31 +514,6 @@ namespace rld
 
       parse (config, section, "headers", "header", headers);
       parse (config, section, "defines", "define", defines);
-
-      rld::strings sig_list;
-      section.get_record_items ("signatures", sig_list);
-
-      for (rld::strings::const_iterator sli = sig_list.begin ();
-           sli != sig_list.end ();
-           ++sli)
-      {
-        rld::strings sigs;
-        rld::split(sigs, *sli, ',');
-
-        for (rld::strings::const_iterator ssi = sigs.begin ();
-             ssi != sigs.end ();
-             ++ssi)
-        {
-          const rld::config::section& sig_sec = config.get_section (*ssi);
-          for (rld::config::records::const_iterator si = sig_sec.recs.begin ();
-               si != sig_sec.recs.end ();
-               ++si)
-          {
-            signature sig (*si);
-            signatures_[sig.name] = sig;
-          }
-        }
-      }
     }
 
     void
@@ -559,14 +534,6 @@ namespace rld
       {
         out << "     " << (*di) << std::endl;
       }
-      out << "   Signatures: " << signatures_.size () << std::endl;
-      for (signatures::const_iterator si = signatures_.begin ();
-           si != signatures_.end ();
-           ++si)
-      {
-        const signature& sig = (*si).second;
-        out << "     " << sig.name << ": " << sig.decl () << ';' << std::endl;
-      }
     }
 
     generator::generator ()
@@ -577,88 +544,6 @@ namespace rld
                           const std::string&   name)
       : name (name)
     {
-      /*
-       * A generator section optionally contain one or more records of:
-       *
-       * # headers      A list of sections containing headers or header records.
-       * # header       A list of include string that are single or double quoted.
-       * # defines      A list of sections containing defines or define record.
-       * # define       A list of define string that are single or double quoted.
-       * # entry-trace  The wrapper call made on a function's entry.  Returns `bool
-       *                where `true` is the function is being traced. This call is made
-       *                without the lock being held if a lock is defined.
-       * # arg-trace    The wrapper call made for each argment to the trace function if
-       *                the function is being traced. This call is made without the
-       *                lock being held if a lock is defined.
-       * # exit-trace   The wrapper call made after a function's exit. Returns `bool
-       *                where `true` is the function is being traced. This call is made
-       *                without the lock being held if a lock is defined.
-       * # ret-trace    The wrapper call made to log the return value if the funciton
-       *                is being traced. This call is made without the lock being held
-       *                if a lock is defined.
-       * # lock-model   The wrapper code lock model. Models are 'alloc', or capture'.
-       * # lock-local   The wrapper code to declare a local lock variable.
-       * # lock-acquire The wrapper code to acquire the lock.
-       * # lock-release The wrapper code to release the lock.
-       * # buffer-local The wrapper code to declare a buffer index local variable.
-       * # buffer-alloc The wrapper call made with a lock held if defined to allocate
-       *                buffer space to hold the trace data. A suitable 32bit buffer
-       *                index is returned. If there is no space an invalid index is
-       *                returned. The generator must handle any overhead space needed.
-       *                the generator needs to make sure the space is available before
-       *                making the alloc all.
-       * # code-blocks  A list of code blcok section names.
-       * # code         A code block in `<<CODE ... CODE` (without the single quote).
-       * # includes     A list of files to include.
-       *
-       * The following macros can be used in specific wrapper calls. The lists of
-       * where you can use them is listed before. The macros are:
-       *
-       * # @FUNC_NAME@            The trace function name as a quote C string.
-       * # @FUNC_INDEX@           The trace function index as a held in the
-       *                          sorted list of trace functions by teh trace
-       *                          linker. It can be used to index the `names`,
-       *                          `enables` and `triggers` data.
-       * # @FUNC_LABEL@           The trace function name as a C label that can
-       *                          be referenced. You can take the address of
-       *                          the label.
-       * # @FUNC_DATA_SIZE@       The size of the data in bytes.
-       * # @FUNC_DATA_ENTRY_SIZE@ The size of the entry data in bytes.
-       * # @FUNC_DATA_RET_SIZE@   The size of the return data in bytes.
-       * # @ARG_NUM@              The argument number to the trace function.
-       * # @ARG_TYPE@             The type of the argument as a C string.
-       * # @ARG_SIZE@             The size of the type of the argument in bytes.
-       * # @ARG_LABEL@            The argument as a C label that can be referenced.
-       * # @RET_TYPE@             The type of the return value as a C string.
-       * # @RET_SIZE@             The size of the type of the return value in bytes.
-       * # @RET_LABEL@            The return value as a C label that can be referenced.
-       *
-       * The `buffer-alloc`, `entry-trace` and `exit-trace` can be transformed using
-       *  the following  macros:
-       *
-       * # @FUNC_NAME@
-       * # @FUNC_INDEX@
-       * # @FUNC_LABEL@
-       * # @FUNC_DATA_SZIE@
-       * # @FUNC_DATA_ENTRY_SZIE@
-       * # @FUNC_DATA_EXIT_SZIE@
-       *
-       * The `arg-trace` can be transformed using the following macros:
-       *
-       * # @ARG_NUM@
-       * # @ARG_TYPE@
-       * # @ARG_SIZE@
-       * # @ARG_LABEL@
-       *
-       * The `ret-trace` can be transformed using the following macros:
-       *
-       * # @RET_TYPE@
-       * # @RET_SIZE@
-       * # @RET_LABEL@
-       *
-       * @note The quoting and list spliting is a little weak because a delimiter
-       *       in a quote should not be seen as a delimiter.
-       */
       const rld::config::section& section = config.get_section (name);
 
       config.includes (section);
@@ -729,26 +614,6 @@ namespace rld
     tracer::load (rld::config::config& config,
                   const std::string&   tname)
     {
-      /*
-       * The configuration must contain a "section" section. This is the top level
-       * configuration and may contain:
-       *
-       *  # name      The name of trace being linked.
-       *  # options   A list of option sections.
-       *  # defines   A list of sections containing defines or define record.
-       *  # define    A list of define string that are single or double quoted.
-       *  # enables   The list of sections containing enabled functions to trace.
-       *  # triggers  The list of sections containing enabled functions to trigger trace on.
-       *  # traces    The list of sections containing function lists to trace.
-       *  # functions The list of sections containing function details.
-       *  # include   The list of files to include.
-       *
-       * The following records are required:
-       *
-       *  # name
-       *  # traces
-       *  # functions
-       */
       const rld::config::section& section = config.get_section (tname);
 
       name = section.get_record_item ("name");
@@ -759,6 +624,52 @@ namespace rld
       load_enables (config, section);
       load_triggers (config, section);
       load_traces (config, section);
+    }
+
+    void
+    tracer::load_dwarf (rld::elf::file& elf)
+    {
+      if (dwarf_signatures_.size () == traces.size ())
+        return;
+
+      rld::dwarf::file dwarf;
+
+      dwarf.begin (elf);
+      dwarf.load_debug ();
+      dwarf.load_functions ();
+
+      rld::dwarf::compilation_units& cus = dwarf.get_cus ();
+      for (rld::dwarf::compilation_units::iterator cui = cus.begin ();
+           cui != cus.end ();
+           ++cui)
+      {
+        rld::dwarf::functions& funcs = (*cui).get_functions ();
+        for (rld::dwarf::functions::iterator fi = funcs.begin ();
+             fi != funcs.end ();
+             ++fi)
+        {
+          rld::dwarf::function& dfunc = *fi;
+          if (!dfunc.has_machine_code () || dfunc.is_inlined ())
+            continue;
+
+          const std::string fname = dfunc.name ();
+          if (std::binary_search (traces.begin (), traces.end (), fname))
+          {
+            if (dwarf_signatures_.find (fname) == dwarf_signatures_.end ())
+            {
+              if (dfunc.is_variadic ())
+                throw rld::error ("variadic functions are not supported",
+                                  "trace function: " + fname);
+              signature sig (dfunc);
+              dwarf_signatures_[fname] = sig;
+              if (rld::verbose (RLD_VERBOSE_DETAILS))
+                std::cout << "dwarf signature: " << sig.decl () << std::endl;
+            }
+          }
+        }
+      }
+
+      dwarf.end ();
     }
 
     void
@@ -790,7 +701,7 @@ namespace rld
           const rld::config::record& opt = *ori;
 
           if (!opt.single ())
-              throw rld::error ("mode than one option specified", "option: " + opt.name);
+            throw rld::error ("mode than one option specified", "option: " + opt.name);
 
           options_.push_back (option (opt.name, opt[0]));
 
@@ -800,7 +711,7 @@ namespace rld
           }
           else if (opt.name == "verbose")
           {
-            int level = ::strtoul(opt[0].c_str (), 0, 0);
+            int level = ::strtoul (opt[0].c_str (), 0, 0);
             if (level == 0)
               level = 1;
             for (int l = 0; l < level; ++l)
@@ -824,11 +735,11 @@ namespace rld
           }
           else if (opt.name == "rtems-path")
           {
-            rld::rtems::set_path(opt[0]);
+            rld::rtems::set_path (opt[0]);
           }
           else if (opt.name == "rtems-bsp")
           {
-            rld::rtems::set_arch_bsp(opt[0]);
+            rld::rtems::set_arch_bsp (opt[0]);
           }
         }
       }
@@ -921,6 +832,16 @@ namespace rld
       return value;
     }
 
+    const signature&
+    tracer::find_signature (const std::string& name) const
+    {
+      signatures::const_iterator dsi = dwarf_signatures_.find (name);
+      if (dsi != dwarf_signatures_.end ())
+        return (*dsi).second;
+
+      throw rld::error ("DWARF signature not found", "trace function: " + name);
+    }
+
     void
     tracer::generate (rld::process::tempfile& c)
     {
@@ -990,8 +911,8 @@ namespace rld
       c.write_line (" */");
 
       std::stringstream sss;
-      sss << "uint32_t __rtld_trace_names_size = " << traces.size() << ";" << std::endl
-          << "const char const* __rtld_trace_names[" << traces.size() << "] = " << std::endl
+      sss << "uint32_t __rtld_trace_names_size = " << traces.size () << ";" << std::endl
+          << "const char const* __rtld_trace_names[" << traces.size () << "] = " << std::endl
           << "{";
       c.write_line (sss.str ());
 
@@ -1042,53 +963,35 @@ namespace rld
            ++ti)
       {
         const std::string& trace = *ti;
-        bool               found = false;
+        const signature&   sig = find_signature (trace);
 
-        for (functions::const_iterator fi = functions_.begin ();
-             !found && (fi != functions_.end ());
-             ++fi)
+        size_t argc = 1 + (sig.args.size () == 0 ? 1 : sig.args.size ());
+
+        sss.str (std::string ());
+
+        sss << "const __rtld_trace_sig_arg __rtld_trace_sig_args_" << trace
+            << "[" << argc << "] =" << std::endl
+            << "{" << std::endl;
+
+        if (sig.has_ret ())
+          sss << "  { sizeof (" << sig.ret << "), \"" << sig.ret << "\" }," << std::endl;
+        else
+          sss << "  { 0, \"void\" }," << std::endl;
+
+        if (sig.has_args ())
         {
-          const function&            funcs = *fi;
-          signatures::const_iterator si = funcs.signatures_.find (trace);
-
-          if (si != funcs.signatures_.end ())
+          for (size_t a = 0; a < sig.args.size (); ++a)
           {
-            found = true;
-
-            const signature& sig = (*si).second;
-
-            size_t argc = 1 + (sig.args.size () == 0 ? 1 : sig.args.size ());
-
-            sss.str (std::string ());
-
-            sss << "const __rtld_trace_sig_arg __rtld_trace_sig_args_" << trace
-                << "[" << argc << "] =" << std::endl
-                << "{" << std::endl;
-
-            if (sig.has_ret ())
-              sss << "  { sizeof (" << sig.ret << "), \"" << sig.ret << "\" }," << std::endl;
-            else
-              sss << "  { 0, \"void\" }," << std::endl;
-
-            if (sig.has_args ())
-            {
-              for (size_t a = 0; a < sig.args.size (); ++a)
-              {
-                sss << "  { sizeof (" << sig.args[a] << "), \"" << sig.args[a] << "\" },"
-                    << std::endl;
-              }
-            }
-            else
-              sss << "  { 0, \"void\" }," << std::endl;
-
-            sss << "};" << std::endl;
-
-            c.write_line (sss.str ());
+            sss << "  { sizeof (" << sig.args[a] << "), \"" << sig.args[a] << "\" },"
+                << std::endl;
           }
         }
+        else
+          sss << "  { 0, \"void\" }," << std::endl;
 
-        if (!found)
-          throw rld::error ("not found", "trace function: " + trace);
+        sss << "};" << std::endl;
+
+        c.write_line (sss.str ());
       }
 
       sss.str (std::string ());
@@ -1101,22 +1004,9 @@ namespace rld
            ++ti)
       {
         const std::string& trace = *ti;
-
-        for (functions::const_iterator fi = functions_.begin ();
-             fi != functions_.end ();
-             ++fi)
-        {
-          const function&            funcs = *fi;
-          signatures::const_iterator si = funcs.signatures_.find (trace);
-
-          if (si != funcs.signatures_.end ())
-          {
-            const signature& sig = (*si).second;
-            size_t argc = 1 + (sig.args.size () == 0 ? 1 : sig.args.size ());
-            sss << "  { " << argc << ", __rtld_trace_sig_args_" << trace << " }," << std::endl;
-            break;
-          }
-        }
+        const signature&   sig = find_signature (trace);
+        size_t             argc = 1 + (sig.args.size () == 0 ? 1 : sig.args.size ());
+        sss << "  { " << argc << ", __rtld_trace_sig_args_" << trace << " }," << std::endl;
       }
 
       sss << "};" << std::endl;
@@ -1179,24 +1069,12 @@ namespace rld
       {
         const function& funcs = *fi;
 
-        for (rld::strings::const_iterator ti = traces.begin ();
-             ti != traces.end ();
-             ++ti)
-        {
-          const std::string&         trace = *ti;
-          signatures::const_iterator si = funcs.signatures_.find (trace);
-
-          if (si != funcs.signatures_.end ())
-          {
-            c.write_line ("");
-            c.write_line ("/*");
-            c.write_line (" * Function: " + funcs.name);
-            c.write_line (" */");
-            c.write_lines (funcs.defines);
-            c.write_lines (funcs.headers);
-            break;
-          }
-        }
+        c.write_line ("");
+        c.write_line ("/*");
+        c.write_line (" * Function: " + funcs.name);
+        c.write_line (" */");
+        c.write_lines (funcs.defines);
+        c.write_lines (funcs.headers);
       }
     }
 
@@ -1214,189 +1092,171 @@ namespace rld
            ++ti)
       {
         const std::string& trace = *ti;
-        bool               found = false;
+        const signature&   sig = find_signature (trace);
 
-        for (functions::const_iterator fi = functions_.begin ();
-             fi != functions_.end ();
-             ++fi)
+        std::stringstream lss;
+        lss << count;
+
+        c.write_line ("");
+
+        std::string ds;
+        std::string des;
+        std::string drs;
+        bool        ds_added = false;
+        bool        des_added = false;
+        bool        drs_added = false;
+        ds  = "#define FUNC_DATA_SIZE_" + sig.name + " (";
+        des = "#define FUNC_DATA_ENTRY_SIZE_" + sig.name + " (";
+        drs = "#define FUNC_DATA_RET_SIZE_" + sig.name + " (";
+
+        if (sig.has_args ())
         {
-          const function&            funcs = *fi;
-          signatures::const_iterator si = funcs.signatures_.find (trace);
-
-          if (si != funcs.signatures_.end ())
+          for (size_t a = 0; a < sig.args.size (); ++a)
           {
-            found = true;
+            if (ds_added)
+              ds += " + ";
+            else
+              ds_added = true;
+            if (des_added)
+              des += " + ";
+            else
+              des_added = true;
+            ds += "sizeof(" + sig.args[a] + ')';
+            des += "sizeof(" + sig.args[a] + ')';
+          }
+        }
+        if (sig.has_ret () && !generator_.ret_trace.empty ())
+        {
+          if (ds_added)
+            ds += " + ";
+          else
+            ds_added = true;
+          drs_added = true;
+          ds += "sizeof(" + sig.ret + ')';
+          drs += "sizeof(" + sig.ret + ')';
+        }
+        if (!ds_added)
+          ds += '0';
+        ds += ')';
+        if (!des_added)
+          des += '0';
+        des += ')';
+        if (!drs_added)
+          drs += '0';
+        drs += ')';
+        c.write_line (ds);
+        c.write_line (des);
+        c.write_line (drs);
 
-            const signature& sig = (*si).second;
+        c.write_line (sig.decl () + ";");
+        c.write_line (sig.decl ("__real_") + ";");
+        c.write_line (sig.decl ("__wrap_"));
+        c.write_line ("{");
 
-            std::stringstream lss;
-            lss << count;
+        if (!generator_.lock_local.empty ())
+          c.write_line (generator_.lock_local);
 
-            c.write_line("");
+        if (!generator_.buffer_local.empty ())
+          c.write_line (generator_.buffer_local);
 
-            std::string ds;
-            std::string des;
-            std::string drs;
-            bool        ds_added = false;
-            bool        des_added = false;
-            bool        drs_added = false;
-            ds  = "#define FUNC_DATA_SIZE_" + sig.name + " (";
-            des = "#define FUNC_DATA_ENTRY_SIZE_" + sig.name + " (";
-            drs = "#define FUNC_DATA_RET_SIZE_" + sig.name + " (";
+        if (sig.has_ret ())
+          c.write_line (" " + sig.ret + " ret;");
 
-            if (sig.has_args ())
-            {
-              for (size_t a = 0; a < sig.args.size (); ++a)
-              {
-                if (ds_added)
-                  ds += " + ";
-                else
-                  ds_added = true;
-                if (des_added)
-                  des += " + ";
-                else
-                  des_added = true;
-                ds += "sizeof(" + sig.args[a] + ')';
-                des += "sizeof(" + sig.args[a] + ')';
-              }
-            }
-            if (sig.has_ret () && !generator_.ret_trace.empty ())
-            {
-              if (ds_added)
-                ds += " + ";
-              else
-                ds_added = true;
-              drs_added = true;
-              ds += "sizeof(" + sig.ret + ')';
-              drs += "sizeof(" + sig.ret + ')';
-            }
-            if (!ds_added)
-              ds += '0';
-            ds += ')';
-            if (!des_added)
-              des += '0';
-            des += ')';
-            if (!drs_added)
-              drs += '0';
-            drs += ')';
-            c.write_line(ds);
-            c.write_line(des);
-            c.write_line(drs);
+        std::string l;
 
-            c.write_line(sig.decl () + ";");
-            c.write_line(sig.decl ("__real_") + ";");
-            c.write_line(sig.decl ("__wrap_"));
-            c.write_line("{");
+        if (!generator_.lock_acquire.empty ())
+          c.write_line (generator_.lock_acquire);
 
-            if (!generator_.lock_local.empty ())
-              c.write_line(generator_.lock_local);
+        if (!generator_.entry_alloc.empty ())
+        {
+          l = " " + generator_.entry_alloc;
+          macro_func_replace (l, sig, lss.str ());
+          c.write_line (l);
+        }
 
-            if (!generator_.buffer_local.empty ())
-              c.write_line(generator_.buffer_local);
+        if (!generator_.lock_release.empty () &&
+            (generator_.lock_model.empty () || (generator_.lock_model == "alloc")))
+          c.write_line (generator_.lock_release);
 
-            if (sig.has_ret ())
-              c.write_line(" " + sig.ret + " ret;");
+        if (!generator_.entry_trace.empty ())
+        {
+          l = " " + generator_.entry_trace;
+          macro_func_replace (l, sig, lss.str ());
+          c.write_line (l);
+        }
 
-            std::string l;
-
-            if (!generator_.lock_acquire.empty ())
-              c.write_line(generator_.lock_acquire);
-
-            if (!generator_.entry_alloc.empty ())
-            {
-              l = " " + generator_.entry_alloc;
-              macro_func_replace (l, sig, lss.str ());
-              c.write_line(l);
-            }
-
-            if (!generator_.lock_release.empty () &&
-                (generator_.lock_model.empty () || (generator_.lock_model == "alloc")))
-              c.write_line(generator_.lock_release);
-
-            if (!generator_.entry_trace.empty ())
-            {
-              l = " " + generator_.entry_trace;
-              macro_func_replace (l, sig, lss.str ());
-              c.write_line(l);
-            }
-
-            if (sig.has_args ())
-            {
-              for (size_t a = 0; a < sig.args.size (); ++a)
-              {
-                std::string n = rld::to_string ((int) (a + 1));
-                l = " " + generator_.arg_trace;
-                l = rld::find_replace (l, "@ARG_NUM@", n);
-                l = rld::find_replace (l, "@ARG_TYPE@", '"' + sig.args[a] + '"');
-                l = rld::find_replace (l, "@ARG_SIZE@", "sizeof(" + sig.args[a] + ')');
-                l = rld::find_replace (l, "@ARG_LABEL@", "a" + n);
-                c.write_line(l);
-              }
-            }
-
-            if (!generator_.lock_release.empty () && generator_.lock_model == "trace")
-              c.write_line(generator_.lock_release);
-
-            l.clear ();
-
-            if (sig.has_ret ())
-              l = " ret =";
-
-            l += " __real_" + sig.name + '(';
-            if (sig.has_args ())
-            {
-              for (size_t a = 0; a < sig.args.size (); ++a)
-              {
-                if (a)
-                  l += ", ";
-                l += "a" + rld::to_string ((int) (a + 1));
-              }
-            }
-            l += ");";
-            c.write_line(l);
-
-            if (!generator_.lock_acquire.empty ())
-              c.write_line(generator_.lock_acquire);
-
-            if (!generator_.exit_alloc.empty ())
-            {
-              l = " " + generator_.exit_alloc;
-              macro_func_replace (l, sig, lss.str ());
-              c.write_line(l);
-            }
-
-            if (!generator_.lock_release.empty () &&
-                (generator_.lock_model.empty () || (generator_.lock_model == "alloc")))
-              c.write_line(generator_.lock_release);
-
-            if (!generator_.exit_trace.empty ())
-            {
-              l = " " + generator_.exit_trace;
-              macro_func_replace (l, sig, lss.str ());
-              c.write_line(l);
-            }
-
-            if (sig.has_ret () && !generator_.ret_trace.empty ())
-            {
-              std::string l = " " + generator_.ret_trace;
-              l = rld::find_replace (l, "@RET_TYPE@", '"' + sig.ret + '"');
-              l = rld::find_replace (l, "@RET_SIZE@", "sizeof(" + sig.ret + ')');
-              l = rld::find_replace (l, "@RET_LABEL@", "ret");
-              c.write_line(l);
-            }
-
-            if (!generator_.lock_release.empty ())
-              c.write_line(generator_.lock_release);
-
-            if (sig.has_ret ())
-              c.write_line(" return ret;");
-
-            c.write_line("}");
+        if (sig.has_args ())
+        {
+          for (size_t a = 0; a < sig.args.size (); ++a)
+          {
+            std::string n = rld::to_string ((int) (a + 1));
+            l = " " + generator_.arg_trace;
+            l = rld::find_replace (l, "@ARG_NUM@", n);
+            l = rld::find_replace (l, "@ARG_TYPE@", '"' + sig.args[a] + '"');
+            l = rld::find_replace (l, "@ARG_SIZE@", "sizeof(" + sig.args[a] + ')');
+            l = rld::find_replace (l, "@ARG_LABEL@", "a" + n);
+            c.write_line (l);
           }
         }
 
-        if (!found)
-          throw rld::error ("not found", "trace function: " + trace);
+        if (!generator_.lock_release.empty () && generator_.lock_model == "trace")
+          c.write_line (generator_.lock_release);
+
+        l.clear ();
+
+        if (sig.has_ret ())
+          l = " ret =";
+
+        l += " __real_" + sig.name + '(';
+        if (sig.has_args ())
+        {
+          for (size_t a = 0; a < sig.args.size (); ++a)
+          {
+            if (a)
+              l += ", ";
+            l += "a" + rld::to_string ((int) (a + 1));
+          }
+        }
+        l += ");";
+        c.write_line (l);
+
+        if (!generator_.lock_acquire.empty ())
+          c.write_line (generator_.lock_acquire);
+
+        if (!generator_.exit_alloc.empty ())
+        {
+          l = " " + generator_.exit_alloc;
+          macro_func_replace (l, sig, lss.str ());
+          c.write_line (l);
+        }
+
+        if (!generator_.lock_release.empty () &&
+            (generator_.lock_model.empty () || (generator_.lock_model == "alloc")))
+          c.write_line (generator_.lock_release);
+
+        if (!generator_.exit_trace.empty ())
+        {
+          l = " " + generator_.exit_trace;
+          macro_func_replace (l, sig, lss.str ());
+          c.write_line (l);
+        }
+
+        if (sig.has_ret () && !generator_.ret_trace.empty ())
+        {
+          std::string l = " " + generator_.ret_trace;
+          l = rld::find_replace (l, "@RET_TYPE@", '"' + sig.ret + '"');
+          l = rld::find_replace (l, "@RET_SIZE@", "sizeof(" + sig.ret + ')');
+          l = rld::find_replace (l, "@RET_LABEL@", "ret");
+          c.write_line (l);
+        }
+
+        if (!generator_.lock_release.empty ())
+          c.write_line (generator_.lock_release);
+
+        if (sig.has_ret ())
+          c.write_line (" return ret;");
+
+        c.write_line ("}");
 
         ++count;
       }
@@ -1412,7 +1272,7 @@ namespace rld
 
       std::stringstream ss;
 
-      ss << "uint32_t __rtld_trace_" << label << "_size = " << traces.size() << ";" << std::endl
+      ss << "uint32_t __rtld_trace_" << label << "_size = " << traces.size () << ";" << std::endl
          << "const uint32_t __rtld_trace_" << label << "[" << bitmap_size << "] = " << std::endl
          << "{" << std::endl;
 
@@ -1457,7 +1317,7 @@ namespace rld
     }
 
     void
-    tracer::macro_func_replace (std::string&      text,
+    tracer::macro_func_replace (std::string&       text,
                                const signature&   sig,
                                const std::string& index)
     {
@@ -1493,6 +1353,14 @@ namespace rld
       {
         (*fi).dump (out);
       }
+      out << "  DWARF Signatures: " << dwarf_signatures_.size () << std::endl;
+      for (signatures::const_iterator si = dwarf_signatures_.begin ();
+           si != dwarf_signatures_.end ();
+           ++si)
+      {
+        const signature& sig = (*si).second;
+        out << "   " << sig.name << ": " << sig.decl () << ';' << std::endl;
+      }
       out << "  Generator: " << std::endl;
       generator_.dump (out);
     }
@@ -1525,6 +1393,83 @@ namespace rld
     }
 
     void
+    linker::load_dwarf (const std::string& ld_cmd)
+    {
+      rld::strings args;
+      rld::strings lib_paths;
+      rld::strings libs;
+
+      rld::split (args, ld_cmd, ' ');
+
+      for (rld::strings::const_iterator ai = args.begin ();
+           ai != args.end ();
+           ++ai)
+      {
+        const std::string& arg = *ai;
+        if (arg.empty ())
+          continue;
+
+        if (arg[0] == '-')
+        {
+          if (arg.compare (0, 2, "-L") == 0)
+          {
+            if (arg.size () > 2)
+              lib_paths.push_back (arg.substr (2));
+            else if ((ai + 1) != args.end ())
+              lib_paths.push_back (*(++ai));
+          }
+          else if (arg.compare (0, 2, "-l") == 0)
+          {
+            if (arg.size () > 2)
+              libs.push_back (arg.substr (2));
+            else if ((ai + 1) != args.end ())
+              libs.push_back (*(++ai));
+          }
+          else if ((arg == "-T") || (arg == "-o") || (arg == "-Map") || (arg == "-e") || (arg == "-u"))
+          {
+            if ((ai + 1) != args.end ())
+              ++ai;
+          }
+          continue;
+        }
+
+        if (rld::path::check_file (arg))
+          cache.add (arg);
+      }
+
+      for (rld::strings::const_iterator li = libs.begin ();
+           li != libs.end ();
+           ++li)
+      {
+        const std::string lib_name = "lib" + (*li) + ".a";
+        for (rld::strings::const_iterator pi = lib_paths.begin ();
+             pi != lib_paths.end ();
+             ++pi)
+        {
+          std::string lib_path;
+          rld::path::path_join (*pi, lib_name, lib_path);
+          if (rld::path::check_file (lib_path))
+          {
+            cache.add (lib_path);
+            break;
+          }
+        }
+      }
+
+      cache.open ();
+      cache.load_symbols (symbols, true);
+
+      rld::files::objects& objs = cache.get_objects ();
+      for (rld::files::objects::iterator oi = objs.begin ();
+           oi != objs.end ();
+           ++oi)
+      {
+        rld::files::object& obj = *((*oi).second);
+        tracer_.load_dwarf (obj.elf ());
+      }
+    }
+
+    void
     linker::generate_wrapper (rld::process::tempfile& c)
     {
       tracer_.generate (c);
@@ -1534,7 +1479,7 @@ namespace rld
     linker::compile_wrapper (rld::process::tempfile& c,
                              rld::process::tempfile& o)
     {
-     rld::process::arg_container args;
+      rld::process::arg_container args;
 
       if (rld::verbose ())
         std::cout << "wrapper O file: " << o.name () << std::endl;
@@ -1572,7 +1517,7 @@ namespace rld
     linker::link (rld::process::tempfile& o,
                   const std::string&      ld_cmd)
     {
-     rld::process::arg_container args;
+      rld::process::arg_container args;
 
       if (rld::verbose ())
         std::cout << "linking: " << o.name () << std::endl;
@@ -1862,6 +1807,7 @@ main (int argc, char* argv[])
     try
     {
       linker.load_config (configuration, trace, path);
+      linker.load_dwarf (ld_cmd);
 
       rld::process::tempfile c (".c");
       rld::process::tempfile o (".o");
