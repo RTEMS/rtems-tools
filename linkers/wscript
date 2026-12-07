@@ -195,5 +195,18 @@ def build(bld):
                 linkflags = conf['linkflags'],
                 use = modules)
 
+    #
+    # Build the audit tool
+    #
+    bld.program(
+        target='rtems-audit',
+        source=['rtems-audit.cpp'],
+        defines = defines,
+        includes = ['.'] + conf['includes'],
+        cflags = conf['cflags'] + conf['warningflags'],
+        cxxflags = conf['cxxflags'] + conf['warningflags'],
+        linkflags = conf['linkflags'],
+        use = modules)
+
 def tags(ctx):
     ctx.exec_command('etags $(find . -name \\*.[sSch])', shell = True)
