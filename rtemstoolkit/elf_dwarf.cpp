@@ -390,6 +390,11 @@ dwarf_context::compilation_units() const {
         if (!cur.skip(8)) {
           return std::unexpected(error_code::truncated_data);
         }
+      } else if (cu.unit_type == 0x02 || cu.unit_type == 0x06) {
+        const size_t extra = 8 + (cu.is_dwarf64 ? 8 : 4);
+        if (!cur.skip(extra)) {
+          return std::unexpected(error_code::truncated_data);
+        }
       }
     } else {
       auto ao = read_offset();
@@ -402,6 +407,9 @@ dwarf_context::compilation_units() const {
     }
 
     cu.die_start_offset = cur.tell();
+    if (cu.die_start_offset > cu.next_cu_offset) {
+      return std::unexpected(error_code::truncated_data);
+    }
     cus.push_back(cu);
     if (!cur.seek(static_cast<size_t>(cu.next_cu_offset))) {
       return std::unexpected(error_code::truncated_data);
@@ -1351,6 +1359,18 @@ constexpr std::string_view sym_vis_name(uint8_t other) noexcept {
   }
 }
 
+constexpr std::string_view dw_ut_name(uint8_t ut) noexcept {
+  switch (ut) {
+    case 0x01: return "DW_UT_compile";
+    case 0x02: return "DW_UT_type";
+    case 0x03: return "DW_UT_partial";
+    case 0x04: return "DW_UT_skeleton";
+    case 0x05: return "DW_UT_split_compile";
+    case 0x06: return "DW_UT_split_type";
+    default:   return "DW_UT_unknown";
+  }
+}
+
 constexpr std::string_view dw_tag_name(uint64_t tag) noexcept {
   switch (tag) {
     case 0x01: return "DW_TAG_array_type";
@@ -1372,6 +1392,9 @@ constexpr std::string_view dw_tag_name(uint64_t tag) noexcept {
     case 0x2e: return "DW_TAG_subprogram";
     case 0x34: return "DW_TAG_variable";
     case 0x35: return "DW_TAG_volatile_type";
+    case 0x3c: return "DW_TAG_partial_unit";
+    case 0x41: return "DW_TAG_type_unit";
+    case 0x4a: return "DW_TAG_skeleton_unit";
     default:   return "DW_TAG_unknown";
   }
 }
@@ -1395,6 +1418,7 @@ constexpr std::string_view dw_at_name(uint64_t at) noexcept {
     case 0x55: return "DW_AT_ranges";
     case 0x72: return "DW_AT_str_offsets_base";
     case 0x73: return "DW_AT_addr_base";
+    case 0x76: return "DW_AT_dwo_name";
     default:   return "DW_AT_unknown";
   }
 }
@@ -1421,6 +1445,7 @@ constexpr std::string_view dw_form_name(uint64_t form) noexcept {
     case 0x1a: return "DW_FORM_strx";
     case 0x1b: return "DW_FORM_addrx";
     case 0x1f: return "DW_FORM_line_strp";
+    case 0x20: return "DW_FORM_ref_sig8";
     case 0x21: return "DW_FORM_implicit_const";
     case 0x23: return "DW_FORM_rnglistx";
     case 0x25: return "DW_FORM_strx1";
@@ -1577,7 +1602,8 @@ void dump_dwarf_info(std::ostream& os, const dwarf_context& ctx) {
                       cu.unit_length, cu.is_dwarf64 ? "64-bit" : "32-bit");
     os << std::format("   Version:       {}\n", cu.version);
     if (cu.version >= 5) {
-      os << std::format("   Unit Type:     0x{:x}\n", cu.unit_type);
+      os << std::format("   Unit Type:     {} (0x{:x})\n",
+                        dw_ut_name(cu.unit_type), cu.unit_type);
     }
     os << std::format("   Abbrev Offset: 0x{:x}\n", cu.abbrev_offset);
     os << std::format("   Pointer Size:  {}\n", cu.address_size);
