@@ -941,6 +941,7 @@ dwarf_context::decode_attribute(cursor& cur, const dwarf_cu& cu,
       auto v = cur.read_sleb128();
       if (!v) return std::unexpected(v.error());
       attr.sint_val = *v;
+      attr.uint_val = static_cast<uint64_t>(*v);
       break;
     }
     case 0x0e: {
@@ -1113,6 +1114,7 @@ dwarf_context::decode_attribute(cursor& cur, const dwarf_cu& cu,
     }
     case 0x21:
       attr.sint_val = implicit_const;
+      attr.uint_val = static_cast<uint64_t>(implicit_const);
       break;
     case 0x22:
     case 0x23: {
