@@ -455,22 +455,51 @@ dwarf_context::parse_cu_dies(const dwarf_cu& cu) const {
     die.tag = decl->tag;
     die.has_children = decl->has_children;
 
-    for (const auto& spec : decl->attrs) {
-      auto attr = decode_attribute(cur, cu, spec.name, spec.form,
-                                   spec.implicit_const,
-                                   str_offsets_base, addr_base);
-      if (!attr) {
-        return std::unexpected(attr.error());
-      }
-      if (dies.empty()) {
-        if (attr->name == 0x72) {
-          str_offsets_base = attr->uint_val;
+    const bool is_root_die = dies.empty();
+    const size_t attrs_start = cur.tell();
+
+    auto decode_attrs = [&]() -> std::expected<void, error_code> {
+      die.attributes.clear();
+      die.attributes.reserve(decl->attrs.size());
+      for (const auto& spec : decl->attrs) {
+        auto attr = decode_attribute(cur, cu, spec.name, spec.form,
+                                     spec.implicit_const,
+                                     str_offsets_base, addr_base);
+        if (!attr) {
+          return std::unexpected(attr.error());
         }
-        if (attr->name == 0x73) {
-          addr_base = attr->uint_val;
+        die.attributes.push_back(*attr);
+      }
+      return {};
+    };
+
+    if (auto res = decode_attrs(); !res) {
+      return std::unexpected(res.error());
+    }
+
+    if (is_root_die) {
+      bool bases_updated = false;
+      for (const auto& attr : die.attributes) {
+        if (attr.name == 0x72 /* DW_AT_str_offsets_base */) {
+          if (attr.uint_val != str_offsets_base) {
+            str_offsets_base = attr.uint_val;
+            bases_updated = true;
+          }
+        } else if (attr.name == 0x73 /* DW_AT_addr_base */) {
+          if (attr.uint_val != addr_base) {
+            addr_base = attr.uint_val;
+            bases_updated = true;
+          }
         }
       }
-      die.attributes.push_back(*attr);
+      if (bases_updated) {
+        if (!cur.seek(attrs_start)) {
+          return std::unexpected(error_code::truncated_data);
+        }
+        if (auto res = decode_attrs(); !res) {
+          return std::unexpected(res.error());
+        }
+      }
     }
     dies.push_back(std::move(die));
   }
