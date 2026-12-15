@@ -943,11 +943,12 @@ static void SignalHandler(int s) {
 }
 
 static const struct option kLongOpts[] = {
-    {"elf", 1, NULL, 'e'},      {"help", 0, NULL, 'h'},
-    {"host", 1, NULL, 'H'},     {"port", 1, NULL, 'p'},
-    {"limit", 1, NULL, 'l'},    {"base64", 0, NULL, 'b'},
-    {"zlib", 0, NULL, 'z'},     {"config", 1, NULL, 'c'},
-    {"defaults", 0, NULL, 'd'}, {NULL, 0, NULL, 0}};
+    {"elf", 1, NULL, 'e'},    {"help", 0, NULL, 'h'},
+    {"host", 1, NULL, 'H'},   {"port", 1, NULL, 'p'},
+    {"limit", 1, NULL, 'l'},  {"log", 0, NULL, 't'},
+    {"base64", 0, NULL, 'b'}, {"zlib", 0, NULL, 'z'},
+    {"config", 1, NULL, 'c'}, {"defaults", 0, NULL, 'd'},
+    {"output", 1, NULL, 'o'}, {NULL, 0, NULL, 0}};
 
 static void Usage(char** argv) {
   std::cout
@@ -987,6 +988,9 @@ static void Usage(char** argv) {
       << std::endl
       << "  -d, --defaults             print default values for "
          "configuration file"
+      << std::endl
+      << "  -o, --output=DIR           the directory for output files "
+         "(default '.')"
       << std::endl
       << "  INPUT-FILE                 the input file" << std::endl;
 }
