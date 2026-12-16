@@ -418,6 +418,8 @@ class execute(object):
             stdout = subprocess.PIPE
         if not stderr:
             stderr = subprocess.PIPE
+        if stdin is None:
+            stdin = subprocess.DEVNULL
         proc = None
         if cwd is None:
             cwd = self.path
