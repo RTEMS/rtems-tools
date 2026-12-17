@@ -25,6 +25,7 @@
 #if !defined (_RLD_SYMBOLS_H_)
 #define _RLD_SYMBOLS_H_
 
+#include <deque>
 #include <iostream>
 #include <list>
 #include <map>
@@ -224,7 +225,7 @@ namespace rld
     /**
      * Container of symbols. A bucket of symbols.
      */
-    typedef std::list < symbol > bucket;
+    using bucket = std::deque<symbol>;
 
     /**
      * References to symbols. Should always point to symbols held in a bucket.

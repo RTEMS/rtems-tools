@@ -156,12 +156,16 @@ namespace rld
 
         if (!base)
         {
-          files::object& eobj = *esym.object ();
-          urs.set_object (eobj);
-          if (!eobj.resolved () && !eobj.resolving ())
+          files::object* eobj_ptr = esym.object ();
+          if (eobj_ptr != nullptr)
           {
-            objects.push_back (&eobj);
-            objects.unique ();
+            files::object& eobj = *eobj_ptr;
+            urs.set_object (eobj);
+            if (!eobj.resolved () && !eobj.resolving ())
+            {
+              objects.push_back (&eobj);
+              objects.unique ();
+            }
           }
         }
 

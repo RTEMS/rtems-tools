@@ -28,6 +28,7 @@
 #include "elf_dwarf.h"
 
 #include <format>
+#include <stdexcept>
 #include <string>
 
 namespace rtems::binfmt {
@@ -231,6 +232,18 @@ elf_image::find_section(std::string_view name) const noexcept {
   return std::nullopt;
 }
 
+namespace {
+bool is_valid_symbol_name(std::string_view name) noexcept {
+  for (char c : name) {
+    unsigned char uc = static_cast<unsigned char>(c);
+    if (uc < 0x20 || uc >= 0x7F) {
+      return false;
+    }
+  }
+  return true;
+}
+} // namespace
+
 std::expected<std::vector<symbol>, error_code>
 elf_image::read_symbols(const section_header& symtab) const {
   if (symtab.link >= sections_.size()) {
@@ -256,6 +269,10 @@ elf_image::read_symbols(const section_header& symtab) const {
       return std::unexpected(st_name.error());
     }
     sym.name = extract_string(strtab, *st_name);
+    if (!is_valid_symbol_name(sym.name)) {
+      throw std::runtime_error(std::format(
+          "invalid symbol name at index {} (strtab offset {})", i, *st_name));
+    }
 
     if (is64) {
       auto info  = cur.read_int<uint8_t>();
