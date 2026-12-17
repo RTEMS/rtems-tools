@@ -442,7 +442,6 @@ namespace rld
         oclass = 0;
         writable = false;
         secs.clear ();
-        symbols.clear ();
         image_.reset ();
         image_view_ = {};
         raw_buffer_.clear ();

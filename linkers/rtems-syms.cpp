@@ -288,6 +288,14 @@ output_sym::operator ()(const rld::symbols::symtab::value_type& value)
 {
   const rld::symbols::symbol& sym = *(value.second);
 
+  for (char ch : sym.name ())
+  {
+    unsigned char uc = static_cast<unsigned char> (ch);
+    if (uc < 0x20 || uc >= 0x7F)
+      throw rld::error ("invalid symbol name at index " +
+                        rld::to_string (sym.index ()), "output_sym");
+  }
+
   /*
    * Weak symbols that are not defined in the kernel are unresolved externs.
    * Ignore them; a reference from the symbol table would make them strong.
