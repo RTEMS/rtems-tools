@@ -30,12 +30,15 @@ import os
 top = '.'
 out = 'build-' + sys.platform
 
+
 def init(ctx):
     pass
+
 
 def options(opt):
     opt.load('compiler_c')
     opt.load('compiler_cxx')
+
 
 def configure(conf):
     conf.load('compiler_c')
@@ -44,14 +47,17 @@ def configure(conf):
 
     conf.find_program('sh')
 
-    conf.check(header_name = 'sys/wait.h',  features = 'c', mandatory = False)
-    conf.check_cc(fragment = '''
+    conf.check(header_name='sys/wait.h', features='c', mandatory=False)
+    conf.check_cc(fragment='''
                     #include <sys/types.h>
                     #include <signal.h>
                     int main() { pid_t pid = 1234; int r = kill(pid, SIGKILL); } ''',
-                  cflags = '-Wall', define_name = 'HAVE_KILL',
-                  msg = 'Checking for kill', mandatory = False)
+                  cflags='-Wall',
+                  define_name='HAVE_KILL',
+                  msg='Checking for kill',
+                  mandatory=False)
     conf.write_config_header('config.h')
+
 
 def build(bld):
     #
@@ -87,23 +93,13 @@ def build(bld):
     #
     # RLD source.
     #
-    rld_source = ['ConvertUTF.c',
-                  'pkgconfig.cpp',
-                  'rld-buffer.cpp',
-                  'rld-cc.cpp',
-                  'rld-compression.cpp',
-                  'rld-config.cpp',
-                  'rld-dwarf.cpp',
-                  'rld-elf.cpp',
-                  'rld-files.cpp',
-                  'rld-outputter.cpp',
-                  'rld-path.cpp',
-                  'rld-process.cpp',
-                  'rld-rap.cpp',
-                  'rld-resolver.cpp',
-                  'rld-rtems.cpp',
-                  'rld-symbols.cpp',
-                  'rld.cpp']
+    rld_source = [
+        'ConvertUTF.c', 'pkgconfig.cpp', 'rld-buffer.cpp', 'rld-cc.cpp',
+        'rld-compression.cpp', 'rld-config.cpp', 'rld-dwarf.cpp',
+        'rld-elf.cpp', 'rld-files.cpp', 'rld-outputter.cpp', 'rld-path.cpp',
+        'rld-process.cpp', 'rld-rap.cpp', 'rld-resolver.cpp', 'rld-rtems.cpp',
+        'rld-symbols.cpp', 'rld.cpp'
+    ]
 
     #
     # RTEMS Utilities.
@@ -123,119 +119,111 @@ def build(bld):
     #
     # RTL static library
     #
-    bld.stlib(target = 'rld',
-              install_path = None,
-              source = rld_source + rtems_utils + compression + elf_dwarf,
-              defines = ['HAVE_CONFIG_H=1',
-                         'RTEMS_VERSION=\"%s\"' % (bld.env.RTEMS_VERSION),
-                         'RTEMS_RELEASE=\"%s\"' % (bld.env.RTEMS_RELEASE),
-                         'FASTLZ_LEVEL=1'],
-              includes = ['.'] + conf['includes'],
-              cflags = conf['cflags'] + conf['warningflags'],
-              cxxflags = conf['cxxflags'] + conf['warningflags'],
-              linkflags = conf['linkflags'])
+    bld.stlib(target='rld',
+              install_path=None,
+              source=rld_source + rtems_utils + compression + elf_dwarf,
+              defines=[
+                  'HAVE_CONFIG_H=1',
+                  'RTEMS_VERSION=\"%s\"' % (bld.env.RTEMS_VERSION),
+                  'RTEMS_RELEASE=\"%s\"' % (bld.env.RTEMS_RELEASE),
+                  'FASTLZ_LEVEL=1'
+              ],
+              includes=['.'] + conf['includes'],
+              cflags=conf['cflags'] + conf['warningflags'],
+              cxxflags=conf['cxxflags'] + conf['warningflags'],
+              linkflags=conf['linkflags'])
 
     #
     # The Python toolkit.
     #
-    bld(features = 'py',
-        source = ['__init__.py',
-                  'check.py',
-                  'config.py',
-                  'configuration.py',
-                  'darwin.py',
-                  'error.py',
-                  'execute.py',
-                  'freebsd.py',
-                  'git.py',
-                  'host.py',
-                  'linux.py',
-                  'log.py',
-                  'macros.py',
-                  'mailer.py',
-                  'options.py',
-                  'path.py',
-                  'reraise.py',
-                  'rtems.py',
-                  'stacktraces.py',
-                  'textbox.py',
-                  'version.py',
-                  'windows.py'],
-        install_from = '.',
-        install_path = '${PREFIX}/share/rtems/rtemstoolkit')
+    bld(features='py',
+        source=[
+            '__init__.py', 'check.py', 'config.py', 'configuration.py',
+            'darwin.py', 'error.py', 'execute.py', 'freebsd.py', 'git.py',
+            'host.py', 'linux.py', 'log.py', 'macros.py', 'mailer.py',
+            'options.py', 'path.py', 'reraise.py', 'rtems.py',
+            'stacktraces.py', 'textbox.py', 'version.py', 'windows.py'
+        ],
+        install_from='.',
+        install_path='${PREFIX}/share/rtems/rtemstoolkit')
     bld.install_files('${PREFIX}/share/rtems/rtemstoolkit',
                       'python-wrapper.sh',
-                      relative_trick = True)
+                      relative_trick=True)
+
 
 def rebuild(ctx):
     import waflib.Options
     waflib.Options.commands.extend(['clean', 'build'])
 
+
 def tags(ctx):
-    ctx.exec_command('etags $(find . -name \\*.[sSch])', shell = True)
+    ctx.exec_command('etags $(find . -name \\*.[sSch])', shell=True)
+
 
 #
 # Libiberty module.
 #
 def conf_libiberty(conf):
-    conf.check(header_name='alloca.h',    features = 'c', mandatory = False)
-    conf.check(header_name='fcntl.h',     features = 'c', mandatory = False)
-    conf.check(header_name='process.h',   features = 'c', mandatory = False)
-    conf.check(header_name='stdlib.h',    features = 'c')
-    conf.check(header_name='string.h',    features = 'c')
-    conf.check(header_name='strings.h',   features = 'c', mandatory = False)
-    conf.check(header_name='sys/file.h',  features = 'c', mandatory = False)
-    conf.check(header_name='sys/stat.h',  features = 'c', mandatory = False)
-    conf.check(header_name='sys/time.h',  features = 'c', mandatory = False)
-    conf.check(header_name='sys/types.h', features = 'c', mandatory = False)
-    conf.check(header_name='sys/wait.h',  features = 'c', mandatory = False)
-    conf.check(header_name='unistd.h',    features = 'c', mandatory = False)
-    conf.check(header_name='vfork.h',     features = 'c', mandatory = False)
+    conf.check(header_name='alloca.h', features='c', mandatory=False)
+    conf.check(header_name='fcntl.h', features='c', mandatory=False)
+    conf.check(header_name='process.h', features='c', mandatory=False)
+    conf.check(header_name='stdlib.h', features='c')
+    conf.check(header_name='string.h', features='c')
+    conf.check(header_name='strings.h', features='c', mandatory=False)
+    conf.check(header_name='sys/file.h', features='c', mandatory=False)
+    conf.check(header_name='sys/stat.h', features='c', mandatory=False)
+    conf.check(header_name='sys/time.h', features='c', mandatory=False)
+    conf.check(header_name='sys/types.h', features='c', mandatory=False)
+    conf.check(header_name='sys/wait.h', features='c', mandatory=False)
+    conf.check(header_name='unistd.h', features='c', mandatory=False)
+    conf.check(header_name='vfork.h', features='c', mandatory=False)
 
-    conf.check_cc(fragment = '''
+    conf.check_cc(fragment='''
                     #include <sys/types.h>
                     #include <sys/time.h>
                     #include <sys/resource.h>
                   int main() { struct rusage ru = {0}; int r = getrusage(RUSAGE_SELF, &ru); } ''',
-                  cflags = '-Wall', define_name = 'HAVE_GETRUSAGE',
-                  msg = 'Checking for getrusage', mandatory = False)
+                  cflags='-Wall',
+                  define_name='HAVE_GETRUSAGE',
+                  msg='Checking for getrusage',
+                  mandatory=False)
     conf.write_config_header('libiberty/config.h')
+
 
 def bld_libiberty(bld, conf):
     defines = ['HAVE_CONFIG_H=1']
     if bld.env.DEST_OS == 'win32':
-        pex_host = ['libiberty/pex-win32.c','libiberty/argv.c']
+        pex_host = ['libiberty/pex-win32.c', 'libiberty/argv.c']
     else:
         pex_host = ['libiberty/pex-unix.c']
         if bld.env.DEST_OS == 'darwin':
-            defines += ['HAVE_SPAWN_H=1', 'HAVE_POSIX_SPAWN=1', 'HAVE_POSIX_SPAWNP=1']
-    bld.stlib(target = 'iberty',
-              features = 'c',
-              install_path = None,
-              includes = ['libiberty'],
-              cflags = conf['cflags'],
-              defines = defines,
-              source =['libiberty/concat.c',
-                       'libiberty/cplus-dem.c',
-                       'libiberty/cp-demangle.c',
-                       'libiberty/d-demangle.c',
-                       'libiberty/rust-demangle.c',
-                       'libiberty/make-temp-file.c',
-                       'libiberty/mkstemps.c',
-                       'libiberty/safe-ctype.c',
-                       'libiberty/stpcpy.c',
-                       'libiberty/pex-common.c',
-                       'libiberty/pex-one.c',
-                       'libiberty/xexit.c',
-                       'libiberty/xmalloc.c',
-                       'libiberty/xmemdup.c',
-                       'libiberty/xstrdup.c',
-                       'libiberty/xstrerror.c'] + pex_host)
+            defines += [
+                'HAVE_SPAWN_H=1', 'HAVE_POSIX_SPAWN=1', 'HAVE_POSIX_SPAWNP=1'
+            ]
+    bld.stlib(target='iberty',
+              features='c',
+              install_path=None,
+              includes=['libiberty'],
+              cflags=conf['cflags'],
+              defines=defines,
+              source=[
+                  'libiberty/concat.c', 'libiberty/cplus-dem.c',
+                  'libiberty/cp-demangle.c', 'libiberty/d-demangle.c',
+                  'libiberty/rust-demangle.c', 'libiberty/make-temp-file.c',
+                  'libiberty/mkstemps.c', 'libiberty/safe-ctype.c',
+                  'libiberty/stpcpy.c', 'libiberty/pex-common.c',
+                  'libiberty/pex-one.c', 'libiberty/xexit.c',
+                  'libiberty/xmalloc.c', 'libiberty/xmemdup.c',
+                  'libiberty/xstrdup.c', 'libiberty/xstrerror.c'
+              ] + pex_host)
+
 
 #
 # The doxy command.
 #
 from waflib import Build
+
+
 class doxy(Build.BuildContext):
     fun = 'build'
     cmd = 'doxy'

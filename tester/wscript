@@ -30,19 +30,24 @@
 
 subdirs = ['covoar']
 
+
 def recurse(ctx):
     for sd in subdirs:
         ctx.recurse(sd)
 
+
 def init(ctx):
     pass
+
 
 def options(opt):
     recurse(opt)
     opt.load('python')
 
+
 def configure(conf):
     recurse(conf)
+
 
 def build(bld):
     recurse(bld)
@@ -50,56 +55,47 @@ def build(bld):
     #
     # Install the tester code.
     #
-    bld(features = 'py',
-        source = ['__init__.py',
-                  'rt/__init__.py',
-                  'rt/bsps.py',
-                  'rt/check.py',
-                  'rt/config.py',
-                  'rt/console.py',
-                  'rt/contrib/telnetlib/telnetlib.py',
-                  'rt/coverage.py',
-                  'rt/exe.py',
-                  'rt/gdb.py',
-                  'rt/juart.py',
-                  'rt/options.py',
-                  'rt/report.py',
-                  'rt/run.py',
-                  'rt/stty.py',
-                  'rt/telnet.py',
-                  'rt/test.py',
-                  'rt/tftp.py',
-                  'rt/tftpserver.py',
-                  'rt/wait.py'],
-        install_from = '.',
-        install_path = '${PREFIX}/share/rtems/tester')
-    bld(features = 'py',
-        source = ['rt/pygdb/__init__.py',
-                  'rt/pygdb/mi_parser.py',
-                  'rt/pygdb/spark.py'],
-        install_from = '.',
-        install_path = '${PREFIX}/share/rtems/tester')
-    bld.install_files('${PREFIX}/bin',
-                      ['rtems-run',
-                       'rtems-test',
-                       'rtems-bsp-builder',
-                       'rtems-tftp-server'],
-                      chmod = 0o755)
+    bld(features='py',
+        source=[
+            '__init__.py', 'rt/__init__.py', 'rt/bsps.py', 'rt/check.py',
+            'rt/config.py', 'rt/console.py',
+            'rt/contrib/telnetlib/telnetlib.py', 'rt/coverage.py', 'rt/exe.py',
+            'rt/gdb.py', 'rt/juart.py', 'rt/options.py', 'rt/report.py',
+            'rt/run.py', 'rt/stty.py', 'rt/telnet.py', 'rt/test.py',
+            'rt/tftp.py', 'rt/tftpserver.py', 'rt/wait.py'
+        ],
+        install_from='.',
+        install_path='${PREFIX}/share/rtems/tester')
+    bld(features='py',
+        source=[
+            'rt/pygdb/__init__.py', 'rt/pygdb/mi_parser.py',
+            'rt/pygdb/spark.py'
+        ],
+        install_from='.',
+        install_path='${PREFIX}/share/rtems/tester')
+    bld.install_files(
+        '${PREFIX}/bin',
+        ['rtems-run', 'rtems-test', 'rtems-bsp-builder', 'rtems-tftp-server'],
+        chmod=0o755)
 
     #
     # Install the tester configuration files.
     #
     config = bld.path.find_dir('config')
     bld.install_files('${PREFIX}/share/rtems/tester/config',
-                      config.ant_glob('**/*'), cwd = config,
-                      relative_trick = True)
+                      config.ant_glob('**/*'),
+                      cwd=config,
+                      relative_trick=True)
     rtems = bld.path.find_dir('rtems')
     bld.install_files('${PREFIX}/share/rtems/tester/rtems',
-                      rtems.ant_glob('**/*'), cwd = rtems,
-                      relative_trick = True)
+                      rtems.ant_glob('**/*'),
+                      cwd=rtems,
+                      relative_trick=True)
+
 
 def install(ctx):
     recurse(ctx)
+
 
 def clean(ctx):
     recurse(ctx)

@@ -32,13 +32,11 @@ import os.path
 
 import wafwindows
 
-subdirs = ['rtemstoolkit',
-           'config',
-           'linkers',
-           'misc',
-           'tester',
-           'tools/gdb/python',
-           'trace']
+subdirs = [
+    'rtemstoolkit', 'config', 'linkers', 'misc', 'tester', 'tools/gdb/python',
+    'trace'
+]
+
 
 def get_version(ctx):
     #
@@ -53,20 +51,23 @@ def get_version(ctx):
     release = '%s.%s' % (version, revision)
     return version, release
 
+
 def recurse(ctx):
     for sd in subdirs:
         ctx.recurse(sd)
 
+
 def options(ctx):
     ctx.add_option('--c-opts',
-                   default = '-O2',
+                   default='-O2',
                    dest='c_opts',
-                   help = 'Set build options, default: -O2.')
+                   help='Set build options, default: -O2.')
     ctx.add_option('--host',
-                   default = 'native',
+                   default='native',
                    dest='host',
-                   help = 'Set host to build for, default: none.')
+                   help='Set host to build for, default: none.')
     recurse(ctx)
+
 
 def init(ctx):
     wafwindows.set_compilers()
@@ -80,11 +81,13 @@ def init(ctx):
     except:
         pass
 
+
 def shutdown(ctx):
     pass
 
+
 def configure(ctx):
-    ctx.load("doxygen", tooldir = 'linkers/waf-tools')
+    ctx.load("doxygen", tooldir='linkers/waf-tools')
     ctx.env.RTEMS_VERSION, ctx.env.RTEMS_RELEASE = get_version(ctx)
     ctx.start_msg('Version')
     ctx.end_msg('%s (%s)' % (ctx.env.RTEMS_RELEASE, ctx.env.RTEMS_VERSION))
@@ -94,13 +97,13 @@ def configure(ctx):
     # Common Python check.
     #
     ctx.load('python')
-    ctx.check_python_version((2,6,6))
+    ctx.check_python_version((2, 6, 6))
     #
     # Find which versions of python are installed for testing.
     #
-    ctx.find_program('python', mandatory = False)
-    ctx.find_program('python2', mandatory = False)
-    ctx.find_program('python3', mandatory = False)
+    ctx.find_program('python', mandatory=False)
+    ctx.find_program('python2', mandatory=False)
+    ctx.find_program('python3', mandatory=False)
     #
     # Installing the PYO,PYC seems broken on 1.8.19. The path is wrong.
     #
@@ -108,20 +111,25 @@ def configure(ctx):
     ctx.env.PYC = 0
     recurse(ctx)
 
+
 def build(ctx):
     if os.path.exists('VERSION'):
         ctx.install_files('${PREFIX}/share/rtems/rtemstoolkit', ['VERSION'])
     recurse(ctx)
 
+
 def install(ctx):
     recurse(ctx)
+
 
 def clean(ctx):
     recurse(ctx)
 
+
 def rebuild(ctx):
     import waflib.Options
     waflib.Options.commands.extend(['clean', 'build'])
+
 
 def check_options(ctx, host):
     if host in ['mingw32', 'x86_64-w64-mingw32', 'i686-w64-mingw32']:
@@ -131,12 +139,14 @@ def check_options(ctx, host):
         ctx.env.AR = '%s-ar' % (host)
         ctx.env.PYTHON = 'python'
     elif host != 'native':
-        ctx.fatal('unknown host: %s' % (host));
+        ctx.fatal('unknown host: %s' % (host))
+
 
 #
 # Custom commands
 #
 import waflib
+
 
 class doxy(waflib.Build.BuildContext):
     fun = 'build'

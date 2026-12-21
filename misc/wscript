@@ -24,21 +24,27 @@
 #
 import sys
 
+
 def init(ctx):
     pass
+
 
 def options(opt):
     opt.load('compiler_c')
 
+
 def configure(conf):
     conf.load('compiler_c')
 
-    conf.check_cc(fragment = '''
+    conf.check_cc(fragment='''
                      #include <string.h>
                      int main() { size_t l = strnlen("string", 10); } ''',
-                  cflags = '-Wall', define_name = 'HAVE_STRNLEN',
-                  msg = 'Checking for strnlen', mandatory = False)
+                  cflags='-Wall',
+                  define_name='HAVE_STRNLEN',
+                  msg='Checking for strnlen',
+                  mandatory=False)
     conf.write_config_header('config.h')
+
 
 def build(bld):
     #
@@ -49,7 +55,9 @@ def build(bld):
     #
     # Build flags.
     #
-    conf['warningflags'] = ['-Wall', '-Wextra', '-pedantic', '-Wno-c11-extensions']
+    conf['warningflags'] = [
+        '-Wall', '-Wextra', '-pedantic', '-Wno-c11-extensions'
+    ]
     conf['optflags'] = bld.env.C_OPTS
     cstd = '-std=c99'
     conf['cflags'] = [cstd] + ['-pipe', '-g'] + conf['optflags']
@@ -58,40 +66,40 @@ def build(bld):
     #
     # The list of defines
     #
-    defines = ['RTEMS_VERSION=\"%s\"' % (bld.env.RTEMS_VERSION),
-               'RTEMS_RELEASE=\"%s\"' % (bld.env.RTEMS_RELEASE)]
+    defines = [
+        'RTEMS_VERSION=\"%s\"' % (bld.env.RTEMS_VERSION),
+        'RTEMS_RELEASE=\"%s\"' % (bld.env.RTEMS_RELEASE)
+    ]
 
     #
     # Build the bin2c.
     #
-    bld.program(target = 'rtems-bin2c',
-                source = ['bin2c/rtems-bin2c.c', 'bin2c/compat.c'],
-                includes = ['.'],
-                defines = defines,
-                cflags = conf['cflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'])
+    bld.program(target='rtems-bin2c',
+                source=['bin2c/rtems-bin2c.c', 'bin2c/compat.c'],
+                includes=['.'],
+                defines=defines,
+                cflags=conf['cflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'])
 
     #
     # Install the boot image code.
     #
-    bld(features = 'py',
-        source = ['__init__.py',
-                  'tools/__init__.py',
-                  'tools/boot.py',
-                  'tools/tftpproxy.py',
-                  'tools/gen_acpica_patches.py',
-                  'tools/getmac/__init__.py',
-                  'tools/getmac/getmac.py'],
-        install_from = '.',
-        install_path = '${PREFIX}/share/rtems/misc')
-    bld.install_files('${PREFIX}/bin',
-                      ['rtems-boot-image',
-                       'rtems-tftp-proxy',
-                       'rtems-gen-acpica-patches',
-                       'tools/mkimage.py'],
-                      chmod = 0o755)
+    bld(features='py',
+        source=[
+            '__init__.py', 'tools/__init__.py', 'tools/boot.py',
+            'tools/tftpproxy.py', 'tools/gen_acpica_patches.py',
+            'tools/getmac/__init__.py', 'tools/getmac/getmac.py'
+        ],
+        install_from='.',
+        install_path='${PREFIX}/share/rtems/misc')
+    bld.install_files('${PREFIX}/bin', [
+        'rtems-boot-image', 'rtems-tftp-proxy', 'rtems-gen-acpica-patches',
+        'tools/mkimage.py'
+    ],
+                      chmod=0o755)
     bld.install_files('${PREFIX}/share/rtems/tools/config',
                       'tools/config/rtems-boot.ini')
 
+
 def tags(ctx):
-    ctx.exec_command('etags $(find . -name \\*.[sSch])', shell = True)
+    ctx.exec_command('etags $(find . -name \\*.[sSch])', shell=True)

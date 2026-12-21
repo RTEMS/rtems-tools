@@ -24,17 +24,21 @@
 import sys
 import os
 
+
 def init(ctx):
     pass
+
 
 def options(opt):
     opt.load('compiler_c')
     opt.load('compiler_cxx')
 
+
 def configure(conf):
     conf.load('compiler_c')
     conf.load('compiler_cxx')
     conf.write_config_header('config.h')
+
 
 def build(bld):
     #
@@ -42,8 +46,7 @@ def build(bld):
     #
     if bld.cmd == 'doxy':
         if bld.env.DOXYGEN:
-            bld(features = 'doxygen',
-                doxyfile = 'rtl-host.conf')
+            bld(features='doxygen', doxyfile='rtl-host.conf')
             return
         else:
             bld.fatal("Doxygen not installed")
@@ -57,12 +60,12 @@ def build(bld):
     # Build flags.
     #
     rtemstoolkit = '../rtemstoolkit'
-    conf['includes'] = [rtemstoolkit,
-                        rtemstoolkit + '/elftoolchain/libelf',
-                        rtemstoolkit + '/elftoolchain/libdwarf',
-                        rtemstoolkit + '/elftoolchain/common',
-                        rtemstoolkit + '/elftoolchain/libelftc',
-                        rtemstoolkit + '/libiberty']
+    conf['includes'] = [
+        rtemstoolkit, rtemstoolkit + '/elftoolchain/libelf',
+        rtemstoolkit + '/elftoolchain/libdwarf',
+        rtemstoolkit + '/elftoolchain/common',
+        rtemstoolkit + '/elftoolchain/libelftc', rtemstoolkit + '/libiberty'
+    ]
     if bld.env.DEST_OS == 'win32':
         conf['includes'] += [rtemstoolkit + '/win32']
         if os.name != 'posix':
@@ -81,132 +84,127 @@ def build(bld):
     #
     # The list of defines
     #
-    defines = ['HAVE_CONFIG_H=1',
-               'RTEMS_VERSION=\"%s\"' % (bld.env.RTEMS_VERSION),
-               'RTEMS_RELEASE=\"%s\"' % (bld.env.RTEMS_RELEASE)]
+    defines = [
+        'HAVE_CONFIG_H=1',
+        'RTEMS_VERSION=\"%s\"' % (bld.env.RTEMS_VERSION),
+        'RTEMS_RELEASE=\"%s\"' % (bld.env.RTEMS_RELEASE)
+    ]
 
     #
     # Build the linker.
     #
-    bld.program(target = 'rtems-ld',
-                source = ['rtems-ld.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
+    bld.program(target='rtems-ld',
+                source=['rtems-ld.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
 
     #
     # Build the ra linker.
     #
-    bld.program(target = 'rtems-ra',
-                source = ['rtems-ra.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
+    bld.program(target='rtems-ra',
+                source=['rtems-ra.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
 
     #
     # Build the trace linker.
     #
-    bld.program(target = 'rtems-tld',
-                source = ['rtems-tld.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
-    bld.install_files('${PREFIX}/share/rtems/trace-linker',
-                      ['libc.ini',
-                       'libc-heap.ini',
-                       'rtems.ini',
-                       'rtems-api.ini',
-                       'rtems-posix.ini',
-                       'rtems-score.ini',
-                       'rtems-score-object.ini',
-                       'rtems-score-thread.ini',
-                       'rtems-score-threadq.ini',
-                       'rtems-score-heap.ini',
-                       'rtld-base.ini',
-                       'rtld-trace-buffer.ini',
-                       'rtld-print.ini'])
+    bld.program(target='rtems-tld',
+                source=['rtems-tld.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
+    bld.install_files('${PREFIX}/share/rtems/trace-linker', [
+        'libc.ini', 'libc-heap.ini', 'rtems.ini', 'rtems-api.ini',
+        'rtems-posix.ini', 'rtems-score.ini', 'rtems-score-object.ini',
+        'rtems-score-thread.ini', 'rtems-score-threadq.ini',
+        'rtems-score-heap.ini', 'rtld-base.ini', 'rtld-trace-buffer.ini',
+        'rtld-print.ini'
+    ])
 
     #
     # Build the symbols.
     #
-    bld.program(target = 'rtems-syms',
-                source = ['rtems-syms.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
+    bld.program(target='rtems-syms',
+                source=['rtems-syms.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
 
     #
     # Build the RAP utility.
     #
-    bld.program(target = 'rtems-rap',
-                source = ['rtems-rapper.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
+    bld.program(target='rtems-rap',
+                source=['rtems-rapper.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
 
     #
     # Build the readelf utility.
     #
-    bld.program(target = 'rtems-readelf',
-                source = ['rtems-readelf.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
+    bld.program(target='rtems-readelf',
+                source=['rtems-readelf.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
 
     #
     # Build the EXE information tool.
     #
-    bld.program(target = 'rtems-exeinfo',
-                source = ['rtems-exeinfo.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
+    bld.program(target='rtems-exeinfo',
+                source=['rtems-exeinfo.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
 
     #
     # Build the address to line tool.
     #
-    bld.program(target = 'rtems-addr2line',
-                source = ['rtems-addr2line.cpp'],
-                defines = defines,
-                includes = ['.'] + conf['includes'],
-                cflags = conf['cflags'] + conf['warningflags'],
-                cxxflags = conf['cxxflags'] + conf['warningflags'],
-                linkflags = conf['linkflags'],
-                use = modules)
+    bld.program(target='rtems-addr2line',
+                source=['rtems-addr2line.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
 
     #
     # Build the audit tool
     #
-    bld.program(
-        target='rtems-audit',
-        source=['rtems-audit.cpp'],
-        defines = defines,
-        includes = ['.'] + conf['includes'],
-        cflags = conf['cflags'] + conf['warningflags'],
-        cxxflags = conf['cxxflags'] + conf['warningflags'],
-        linkflags = conf['linkflags'],
-        use = modules)
+    bld.program(target='rtems-audit',
+                source=['rtems-audit.cpp'],
+                defines=defines,
+                includes=['.'] + conf['includes'],
+                cflags=conf['cflags'] + conf['warningflags'],
+                cxxflags=conf['cxxflags'] + conf['warningflags'],
+                linkflags=conf['linkflags'],
+                use=modules)
+
 
 def tags(ctx):
-    ctx.exec_command('etags $(find . -name \\*.[sSch])', shell = True)
+    ctx.exec_command('etags $(find . -name \\*.[sSch])', shell=True)

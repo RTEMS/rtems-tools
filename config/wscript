@@ -28,11 +28,14 @@
 # POSSIBILITY OF SUCH DAMAGE.
 #
 
+
 def options(opt):
     opt.load('python')
 
+
 def configure(opt):
     pass
+
 
 def build(bld):
     #
@@ -40,5 +43,6 @@ def build(bld):
     #
     config = bld.path.find_dir('.')
     bld.install_files('${PREFIX}/share/rtems/config',
-                      config.ant_glob('**/*.ini'), cwd = config,
-                      relative_trick = True)
+                      config.ant_glob('**/*.ini'),
+                      cwd=config,
+                      relative_trick=True)
