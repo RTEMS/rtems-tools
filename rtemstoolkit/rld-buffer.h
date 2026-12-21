@@ -149,15 +149,15 @@ template <typename T> void write(buffer& buf, const T value) {
   uint8_t bytes[sizeof(T)];
   T v = value;
   if (buf.little_endian()) {
-    size_t b = sizeof(T);
-    while (b != 0) {
-      bytes[--b] = (uint8_t)v;
-      v >>= 8;
-    }
-  } else {
     size_t b = 0;
     while (b < sizeof(T)) {
       bytes[b++] = (uint8_t)v;
+      v >>= 8;
+    }
+  } else {
+    size_t b = sizeof(T);
+    while (b != 0) {
+      bytes[--b] = (uint8_t)v;
       v >>= 8;
     }
   }
