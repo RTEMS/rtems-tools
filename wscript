@@ -142,6 +142,9 @@ def check_options(ctx, host):
         ctx.fatal('unknown host: %s' % (host))
 
 
+def test(ctx):
+    ctx.recurse('rtemstoolkit')
+
 #
 # Custom commands
 #

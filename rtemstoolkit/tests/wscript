@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Waf build script for rtems-tools/rtemstoolkit unit tests (doctest 2.5.3)
+#
+# Invoked from rtems-tools/rtemstoolkit/wscript via:
+#   conf.recurse('tests')
+#   bld.recurse('tests')
+#
+
+def options(opt):
+    opt.load('compiler_cxx')
+
+def configure(conf):
+    pass
+
+def build(bld):
+    # Add new test_*.cpp files here
+    test_sources = [
+        'test_main.cpp',
+        'test_cursor.cpp',
+        'test_elf_image.cpp',
+        'test_dwarf.cpp',
+        'test_dump.cpp',
+        'test_rld_buffer.cpp',
+        'test_rld_compression.cpp',
+        'test_rld_cc.cpp',
+        'test_rld_path.cpp',
+        'test_rld_process.cpp',
+        'test_rld_elf.cpp',
+        'test_rld_dwarf.cpp',
+        'test_rld_files.cpp',
+        'test_rld_outputter.cpp',
+        'test_rld.cpp',
+        'test_rld_symbols.cpp',
+        'test_rld_rtems.cpp',
+        'test_rld_rap.cpp',
+        'test_rld_resolver.cpp',
+    ]
+
+    bld.program(
+        features='cxx cxxprogram',
+        target='unit_tests',
+        install_path=None,
+        source=test_sources,
+        includes=['.', '..'],
+        cxxflags=['-pipe', '-g', '-std=c++23', '-Wall', '-Wextra', '-O2'],
+        linkflags=['-g'],
+        use=['rld', 'iberty', 'DOCTEST']
+    )
+
+def test(ctx):
+    '''Run the unit test binary after building.'''
+    import os, subprocess, sys
+    import waflib.ConfigSet, waflib.Options
+
+    out_dir = 'build'
+    if os.path.isfile(waflib.Options.lockfile):
+        env = waflib.ConfigSet.ConfigSet()
+        env.load(waflib.Options.lockfile)
+        if 'out_dir' in env:
+            out_dir = env['out_dir']
+
+    candidates = [
+        os.path.join(out_dir, 'rtemstoolkit', 'tests', 'unit_tests'),
+        os.path.join(out_dir, 'tests', 'unit_tests'),
+        os.path.join(ctx.path.abspath(), 'unit_tests'),
+    ]
+    exe = next((p for p in candidates if os.path.isfile(p)), None)
+    if exe is None:
+        ctx.fatal('unit_tests not built yet; run "./waf build" first')
+    res = subprocess.run([exe])
+    if res.returncode != 0:
+        sys.exit(res.returncode)

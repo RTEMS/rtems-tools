@@ -58,6 +58,8 @@ def configure(conf):
                   mandatory=False)
     conf.write_config_header('config.h')
 
+    conf.recurse('tests')
+
 
 def build(bld):
     #
@@ -150,6 +152,7 @@ def build(bld):
                       'python-wrapper.sh',
                       relative_trick=True)
 
+    bld.recurse('tests')
 
 def rebuild(ctx):
     import waflib.Options
@@ -160,7 +163,9 @@ def tags(ctx):
     ctx.exec_command('etags $(find . -name \\*.[sSch])', shell=True)
 
 
-#
+def test(ctx):
+    ctx.recurse('tests')
+    #
 # Libiberty module.
 #
 def conf_libiberty(conf):
