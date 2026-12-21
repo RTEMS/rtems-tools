@@ -29,7 +29,6 @@ import re
 import sys
 import pytest
 
-
 from rtemstoolkit import version
 
 

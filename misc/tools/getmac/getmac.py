@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 # http://multivax.com/last_question.html
-
 """Get the MAC address of remote hosts or network interfaces.
 
 It provides a platform-independent interface to get the MAC addresses of:
@@ -100,10 +99,11 @@ except ImportError:
     pass
 
 
-def get_mac_address(
-        interface=None, ip=None, ip6=None,
-        hostname=None, network_request=True
-):
+def get_mac_address(interface=None,
+                    ip=None,
+                    ip6=None,
+                    hostname=None,
+                    network_request=True):
     # type: (Optional[str], Optional[str], Optional[str], Optional[str], bool) -> Optional[str]
     """Get a Unicast IEEE 802 MAC-48 address from a local interface or remote host.
 
@@ -209,8 +209,9 @@ def get_mac_address(
 
         # Pad single-character octets with a leading zero (e.g Darwin's ARP output)
         elif len(mac) < 17:
-            log.debug("Length of MAC %s is %d, padding single-character "
-                      "octets with zeros", mac, len(mac))
+            log.debug(
+                "Length of MAC %s is %d, padding single-character "
+                "octets with zeros", mac, len(mac))
             parts = mac.split(':')
             new_mac = []
             for part in parts:
@@ -243,7 +244,7 @@ def _popen(command, args):
     for directory in PATH:
         executable = os.path.join(directory, command)
         if (os.path.exists(executable)
-            and os.access(executable, os.F_OK | os.X_OK)
+                and os.access(executable, os.F_OK | os.X_OK)
                 and not os.path.isdir(executable)):
             break
     else:
@@ -345,7 +346,7 @@ def _uuid_lanscan_iface(iface):
 
 def _uuid_convert(mac):
     # type: (int) -> str
-    return ':'.join(('%012X' % mac)[i:i+2] for i in range(0, 12, 2))
+    return ':'.join(('%012X' % mac)[i:i + 2] for i in range(0, 12, 2))
 
 
 def _read_sys_iface_file(iface):
@@ -393,20 +394,21 @@ def _hunt_for_mac(to_find, type_of_thing, net_ok=True):
     if WINDOWS and type_of_thing == INTERFACE:
         methods = [
             # getmac - Connection Name
-            (r'\r\n' + to_find + r'.*' + MAC_RE_DASH + r'.*\r\n',
-             0, 'getmac.exe', ['/NH /V']),
+            (r'\r\n' + to_find + r'.*' + MAC_RE_DASH + r'.*\r\n', 0,
+             'getmac.exe', ['/NH /V']),
 
             # ipconfig
-            (to_find + r'(?:\n?[^\n]*){1,8}Physical Address[ .:]+' + MAC_RE_DASH + r'\r\n',
-             0, 'ipconfig.exe', ['/all']),
+            (to_find + r'(?:\n?[^\n]*){1,8}Physical Address[ .:]+' +
+             MAC_RE_DASH + r'\r\n', 0, 'ipconfig.exe', ['/all']),
 
             # getmac - Network Adapter (the human-readable name)
-            (r'\r\n.*' + to_find + r'.*' + MAC_RE_DASH + r'.*\r\n',
-             0, 'getmac.exe', ['/NH /V']),
+            (r'\r\n.*' + to_find + r'.*' + MAC_RE_DASH + r'.*\r\n', 0,
+             'getmac.exe', ['/NH /V']),
 
             # wmic - WMI command line utility
-            lambda x: _popen('wmic.exe', 'nic where "NetConnectionID = \'%s\'" get '
-                                         'MACAddress /value' % x).strip().partition('=')[2],
+            lambda x: _popen(
+                'wmic.exe', 'nic where "NetConnectionID = \'%s\'" get '
+                'MACAddress /value' % x).strip().partition('=')[2],
         ]
     elif (WINDOWS or WSL) and type_of_thing in [IP4, IP6, HOSTNAME]:
         methods = [
@@ -420,30 +422,22 @@ def _hunt_for_mac(to_find, type_of_thing, net_ok=True):
             methods.insert(1, _windows_ctypes_host)
     elif (DARWIN or FREEBSD) and type_of_thing == INTERFACE:
         methods = [
-            (r'ether ' + MAC_RE_COLON,
-             0, 'ifconfig', [to_find]),
+            (r'ether ' + MAC_RE_COLON, 0, 'ifconfig', [to_find]),
 
             # Alternative match for ifconfig if it fails
-            (to_find + r'.*ether ' + MAC_RE_COLON,
-             0, 'ifconfig', ['']),
-
-            (MAC_RE_COLON,
-             0, 'networksetup', ['-getmacaddress %s' % to_find]),
+            (to_find + r'.*ether ' + MAC_RE_COLON, 0, 'ifconfig', ['']),
+            (MAC_RE_COLON, 0, 'networksetup', ['-getmacaddress %s' % to_find]),
         ]
     elif FREEBSD and type_of_thing in [IP4, IP6, HOSTNAME]:
-        methods = [
-            (r'\(' + re.escape(to_find) + r'\)\s+at\s+' + MAC_RE_COLON,
-             0, 'arp', [to_find])
-        ]
+        methods = [(r'\(' + re.escape(to_find) + r'\)\s+at\s+' + MAC_RE_COLON,
+                    0, 'arp', [to_find])]
     elif OPENBSD and type_of_thing == INTERFACE:
         methods = [
-            (r'lladdr ' + MAC_RE_COLON,
-             0, 'ifconfig', [to_find]),
+            (r'lladdr ' + MAC_RE_COLON, 0, 'ifconfig', [to_find]),
         ]
     elif OPENBSD and type_of_thing in [IP4, IP6, HOSTNAME]:
         methods = [
-            (re.escape(to_find) + r'[ ]+' + MAC_RE_COLON,
-             0, 'arp', ['-an']),
+            (re.escape(to_find) + r'[ ]+' + MAC_RE_COLON, 0, 'arp', ['-an']),
         ]
     elif type_of_thing == INTERFACE:
         methods = [
@@ -451,45 +445,39 @@ def _hunt_for_mac(to_find, type_of_thing, net_ok=True):
             _fcntl_iface,
 
             # Fast modern Ubuntu ifconfig
-            (r'ether ' + MAC_RE_COLON,
-             0, 'ifconfig', [to_find]),
+            (r'ether ' + MAC_RE_COLON, 0, 'ifconfig', [to_find]),
 
             # Fast ifconfig
-            (r'HWaddr ' + MAC_RE_COLON,
-             0, 'ifconfig', [to_find]),
+            (r'HWaddr ' + MAC_RE_COLON, 0, 'ifconfig', [to_find]),
 
             # ip link (Don't use 'list' due to SELinux [Android 24+])
-            (to_find + r'.*\n.*link/ether ' + MAC_RE_COLON,
-             0, 'ip', ['link %s' % to_find, 'link']),
+            (to_find + r'.*\n.*link/ether ' + MAC_RE_COLON, 0, 'ip',
+             ['link %s' % to_find, 'link']),
 
             # netstat
-            (to_find + r'.*HWaddr ' + MAC_RE_COLON,
-             0, 'netstat', ['-iae']),
+            (to_find + r'.*HWaddr ' + MAC_RE_COLON, 0, 'netstat', ['-iae']),
 
             # More variations of ifconfig
-            (to_find + r'.*ether ' + MAC_RE_COLON,
-             0, 'ifconfig', ['']),
-            (to_find + r'.*HWaddr ' + MAC_RE_COLON,
-             0, 'ifconfig', ['', '-a', '-v']),
+            (to_find + r'.*ether ' + MAC_RE_COLON, 0, 'ifconfig', ['']),
+            (to_find + r'.*HWaddr ' + MAC_RE_COLON, 0, 'ifconfig',
+             ['', '-a', '-v']),
 
             # Tru64 ('-av')
-            (to_find + r'.*Ether ' + MAC_RE_COLON,
-             0, 'ifconfig', ['-av']),
+            (to_find + r'.*Ether ' + MAC_RE_COLON, 0, 'ifconfig', ['-av']),
             _uuid_lanscan_iface,
         ]
     elif type_of_thing in [IP4, IP6, HOSTNAME]:
         esc = re.escape(to_find)
         methods = [
             _read_arp_file,
-            lambda x: _popen('ip', 'neighbor show %s' % x)
-            .partition(x)[2].partition('lladdr')[2].strip().split()[0],
-
-            (r'\(' + esc + r'\)\s+at\s+' + MAC_RE_COLON,
-             0, 'arp', [to_find, '-an', '-an %s' % to_find]),
+            lambda x: _popen('ip', 'neighbor show %s' % x).partition(x)[2].
+            partition('lladdr')[2].strip().split()[0],
+            (r'\(' + esc + r'\)\s+at\s+' + MAC_RE_COLON, 0, 'arp',
+             [to_find, '-an', '-an %s' % to_find]),
 
             # Darwin oddness
-            (r'\(' + esc + r'\)\s+at\s+' + MAC_RE_DARWIN,
-             0, 'arp', [to_find, '-a', '-a %s' % to_find]),
+            (r'\(' + esc + r'\)\s+at\s+' + MAC_RE_DARWIN, 0, 'arp',
+             [to_find, '-a', '-a %s' % to_find]),
             _uuid_ip,
         ]
     else:
@@ -520,7 +508,8 @@ def _try_methods(methods, to_find=None):
                         break
             elif callable(m):
                 if DEBUG:
-                    log.debug("Trying: '%s' (to_find: '%s')", m.__name__, str(to_find))
+                    log.debug("Trying: '%s' (to_find: '%s')", m.__name__,
+                              str(to_find))
                 if to_find is not None:
                     found = m(to_find)
                 else:
@@ -528,7 +517,8 @@ def _try_methods(methods, to_find=None):
                 if DEBUG:
                     log.debug("Result: %s\n", found)
             else:
-                log.critical("Invalid type '%s' for method '%s'", type(m), str(m))
+                log.critical("Invalid type '%s' for method '%s'", type(m),
+                             str(m))
         except Exception as ex:
             if DEBUG:
                 log.debug("Exception: %s", str(ex))
@@ -564,8 +554,10 @@ def _hunt_linux_default_iface():
     # same methods as POSIX, since those parts of the net stack work fine.
     methods = [
         _get_default_iface_linux,
-        lambda: _popen('route', '-n').partition('0.0.0.0')[2].partition('\n')[0].split()[-1],
-        lambda: _popen('ip', 'route list 0/0').partition('dev')[2].partition('proto')[0].strip(),
+        lambda: _popen('route', '-n').partition('0.0.0.0')[2].partition('\n')[
+            0].split()[-1],
+        lambda: _popen('ip', 'route list 0/0').partition('dev')[2].partition(
+            'proto')[0].strip(),
     ]
     return _try_methods(methods)
 
@@ -573,8 +565,8 @@ def _hunt_linux_default_iface():
 def _get_default_iface_openbsd():
     # type: () -> Optional[str]
     methods = [
-        lambda: _popen('route', '-nq show -inet -gateway -priority 1')
-        .partition('127.0.0.1')[0].strip().rpartition(' ')[2],
+        lambda: _popen('route', '-nq show -inet -gateway -priority 1').
+        partition('127.0.0.1')[0].strip().rpartition(' ')[2],
     ]
     return _try_methods(methods)
 
@@ -582,8 +574,7 @@ def _get_default_iface_openbsd():
 def _get_default_iface_freebsd():
     # type: () -> Optional[str]
     methods = [
-        (r'default[ ]+\S+[ ]+\S+[ ]+(\S+)\n',
-         0, 'netstat', ['-r']),
+        (r'default[ ]+\S+[ ]+\S+[ ]+(\S+)\n', 0, 'netstat', ['-r']),
     ]
     return _try_methods(methods)
 

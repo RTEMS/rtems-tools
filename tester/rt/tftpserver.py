@@ -263,7 +263,6 @@ class tftp_session(object):
         else:
             return self._next_block(0)
 
-
     def _write_req(self):
         # WRQ is not supported
         return self._error_response(self.E_ILLEGAL_TFTP_OP,

@@ -29,7 +29,6 @@ import re
 import os
 import pytest
 
-
 from rtemstoolkit import execute
 
 

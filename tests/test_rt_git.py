@@ -28,7 +28,6 @@ import re
 import sys
 import pytest
 
-
 from rtemstoolkit import git
 from rtemstoolkit import options
 

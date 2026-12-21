@@ -26,7 +26,6 @@
 
 import pytest
 
-
 from rtemstoolkit.macros import macros
 
 

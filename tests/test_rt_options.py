@@ -28,7 +28,6 @@ import pytest
 import sys
 import re
 
-
 from rtemstoolkit import options
 from rtemstoolkit import macros
 from rtemstoolkit import log
