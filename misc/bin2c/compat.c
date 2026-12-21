@@ -29,15 +29,13 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-
 #include "config.h"
 
 #include <string.h>
 
 #if !HAVE_STRNLEN
-size_t strnlen(const char *s, size_t maxlen)
-{
-  const char *n = memchr(s, '\0', maxlen);
+size_t strnlen(const char* s, size_t maxlen) {
+  const char* n = memchr(s, '\0', maxlen);
 
   return n != NULL ? n - s : maxlen;
 }

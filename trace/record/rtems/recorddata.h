@@ -1143,7 +1143,7 @@ typedef enum {
 
 #define RTEMS_RECORD_LAST RTEMS_RECORD_USER_511
 
-#define RTEMS_RECORD_USER( index ) ( RTEMS_RECORD_USER_0 + ( index ) )
+#define RTEMS_RECORD_USER(index) (RTEMS_RECORD_USER_0 + (index))
 
 /**
  * @brief Bits in the record item event member reserved for the actual event.
@@ -1164,20 +1164,20 @@ typedef enum {
  * bits are enough to get reliable time stamps on a system with a 4GHz CPU
  * counter and a 1000Hz clock tick.
  */
-#define RTEMS_RECORD_TIME_EVENT( time, event ) \
-  ( ( ( time ) << RTEMS_RECORD_EVENT_BITS ) | ( event ) )
+#define RTEMS_RECORD_TIME_EVENT(time, event)                                   \
+  (((time) << RTEMS_RECORD_EVENT_BITS) | (event))
 
 /**
  * @brief Gets the time of a time event.
  */
-#define RTEMS_RECORD_GET_TIME( time_event ) \
-  ( ( time_event ) >> RTEMS_RECORD_EVENT_BITS )
+#define RTEMS_RECORD_GET_TIME(time_event)                                      \
+  ((time_event) >> RTEMS_RECORD_EVENT_BITS)
 
 /**
  * @brief Gets the event of a time event.
  */
-#define RTEMS_RECORD_GET_EVENT( time_event ) \
-  ( ( time_event ) & ( ( 1U << RTEMS_RECORD_EVENT_BITS ) - 1U ) )
+#define RTEMS_RECORD_GET_EVENT(time_event)                                     \
+  ((time_event) & ((1U << RTEMS_RECORD_EVENT_BITS) - 1U))
 
 /**
  * @brief The record data integer type.
@@ -1190,7 +1190,7 @@ typedef unsigned long rtems_record_data;
  * @brief The native record item.
  */
 typedef struct __attribute__((__packed__)) {
-  uint32_t          event;
+  uint32_t event;
   rtems_record_data data;
 } rtems_record_item;
 
@@ -1210,7 +1210,7 @@ typedef struct __attribute__((__packed__)) {
   uint64_t data;
 } rtems_record_item_64;
 
-const char *rtems_record_event_text( rtems_record_event event );
+const char* rtems_record_event_text(rtems_record_event event);
 
 /** @} */
 

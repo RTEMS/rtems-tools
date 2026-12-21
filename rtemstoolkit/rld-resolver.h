@@ -22,33 +22,29 @@
  *
  */
 
-#if !defined (_RLD_RESOLVER_H_)
+#if !defined(_RLD_RESOLVER_H_)
 #define _RLD_RESOLVER_H_
 
 #include <rld-files.h>
 #include <rld-symbols.h>
 
-namespace rld
-{
-  namespace resolver
-  {
-    /**
-     * Resolve the dependences between object files.
-     *
-     * @param dependents The object modules dependent on the object files we
-     *                   are linking.
-     * @param cache The file cache.
-     * @param base_symbols The base image symbol table
-     * @param symbols The object file and library symbols
-     * @param undefined Extra undefined symbols dependent object files are
-     *                  added for.
-     */
-    void resolve (files::object_list& dependents,
-                  files::cache&       cache,
-                  symbols::table&     base_symbols,
-                  symbols::table&     symbols,
-                  symbols::symtab&    undefined);
-  }
-}
+namespace rld {
+namespace resolver {
+/**
+ * Resolve the dependences between object files.
+ *
+ * @param dependents The object modules dependent on the object files we
+ *                   are linking.
+ * @param cache The file cache.
+ * @param base_symbols The base image symbol table
+ * @param symbols The object file and library symbols
+ * @param undefined Extra undefined symbols dependent object files are
+ *                  added for.
+ */
+void resolve(files::object_list& dependents, files::cache& cache,
+             symbols::table& base_symbols, symbols::table& symbols,
+             symbols::symtab& undefined);
+} // namespace resolver
+} // namespace rld
 
 #endif

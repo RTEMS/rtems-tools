@@ -22,80 +22,78 @@
  *
  */
 
-#if !defined (_RLD_RTEMS_H_)
+#if !defined(_RLD_RTEMS_H_)
 #define _RLD_RTEMS_H_
 
 #include <string>
 
-namespace rld
-{
-  namespace rtems
-  {
-    /**
-     * Set the RTEMS version.
-     */
-    void set_version (const std::string& version);
+namespace rld {
+namespace rtems {
+/**
+ * Set the RTEMS version.
+ */
+void set_version(const std::string& version);
 
-    /**
-     * Set the arch/bsp string.
-     */
-    void set_arch_bsp (const std::string& arch_bsp);
+/**
+ * Set the arch/bsp string.
+ */
+void set_arch_bsp(const std::string& arch_bsp);
 
-    /**
-     * Set the path to RTEMS.
-     */
-    void set_path (const std::string& path);
+/**
+ * Set the path to RTEMS.
+ */
+void set_path(const std::string& path);
 
-    /**
-     * Get the RTEMS version.
-     */
-    const std::string version ();
+/**
+ * Get the RTEMS version.
+ */
+const std::string version();
 
-    /**
-     * Get the RTEMS major version number.
-     */
-    uint64_t version_major ();
+/**
+ * Get the RTEMS major version number.
+ */
+uint64_t version_major();
 
-    /**
-     * Get the RTEMS minor version number.
-     */
-    uint64_t version_minor ();
+/**
+ * Get the RTEMS minor version number.
+ */
+uint64_t version_minor();
 
-    /**
-     * Get the RTEMS revision version number.
-     */
-    uint64_t version_revision ();
+/**
+ * Get the RTEMS revision version number.
+ */
+uint64_t version_revision();
 
-    /**
-     * Return the arch/bsp string.
-     */
-    const std::string arch_bsp ();
+/**
+ * Return the arch/bsp string.
+ */
+const std::string arch_bsp();
 
-    /**
-     * Return the architecture given an arch/bsp string.
-     */
-    const std::string arch ();
+/**
+ * Return the architecture given an arch/bsp string.
+ */
+const std::string arch();
 
-    /**
-     * Return the bsp given an arch/bsp string.
-     */
-    const std::string bsp ();
+/**
+ * Return the bsp given an arch/bsp string.
+ */
+const std::string bsp();
 
-    /**
-     * Get the RTEMS path.
-     */
-    const std::string path ();
+/**
+ * Get the RTEMS path.
+ */
+const std::string path();
 
-    /**
-     * Return the RTEMS BSP prefix.
-     */
-    const std::string rtems_arch_prefix ();
+/**
+ * Return the RTEMS BSP prefix.
+ */
+const std::string rtems_arch_prefix();
 
-    /**
-     * Return the arch/bsp as an RTEMS prefix and BSP string.
-     */
-    const std::string rtems_arch_bsp ();
-  }
-}
+/**
+ * Return the arch/bsp as an RTEMS prefix and BSP string.
+ */
+const std::string rtems_arch_bsp();
+} // namespace rtems
+} // namespace rld
 
 #endif

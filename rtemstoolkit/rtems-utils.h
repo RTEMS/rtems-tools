@@ -22,52 +22,39 @@
  *
  */
 
-#if !defined (_RTEMS_UTILS_H_)
+#if !defined(_RTEMS_UTILS_H_)
 #define _RTEMS_UTILS_H_
 
 #include <stdint.h>
 
-namespace rtems
-{
-  namespace utils
-  {
-    /**
-     * Hex display memory.
-     *
-     * @param addr The address of the memory to display.
-     * @param length The number of elements to display.
-     * @param size The size of the data element.
-     * @param real Use the real address based on addr.
-     * @param line_length Number of elements per line.
-     * @param offset The printed offset.
-     */
-    void dump (const void* addr,
-               size_t      length,
-               size_t      size,
-               bool        real = false,
-               size_t      line_length = 16,
-               uint32_t    offset = 0);
+namespace rtems {
+namespace utils {
+/**
+ * Hex display memory.
+ *
+ * @param addr The address of the memory to display.
+ * @param length The number of elements to display.
+ * @param size The size of the data element.
+ * @param real Use the real address based on addr.
+ * @param line_length Number of elements per line.
+ * @param offset The printed offset.
+ */
+void dump(const void* addr, size_t length, size_t size, bool real = false,
+          size_t line_length = 16, uint32_t offset = 0);
 
-    /*
-     * Save and restore the output stream's settings.
-     */
-    struct ostream_guard {
-      std::ostream&           o;
-      std::ios_base::fmtflags flags;
+/*
+ * Save and restore the output stream's settings.
+ */
+struct ostream_guard {
+  std::ostream& o;
+  std::ios_base::fmtflags flags;
 
-      ostream_guard (std::ostream& o_)
-        : o (o_),
-          flags (o_.flags ())
-      {
-      }
+  ostream_guard(std::ostream& o_) : o(o_), flags(o_.flags()) {}
 
-      ~ostream_guard ()
-      {
-        o.flags(flags);
-      }
-    };
+  ~ostream_guard() { o.flags(flags); }
+};
 
-  }
-}
+} // namespace utils
+} // namespace rtems
 
 #endif

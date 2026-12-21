@@ -59,7 +59,8 @@ enum class error_code {
 // ============================================================================
 class cursor {
 public:
-  constexpr cursor(std::span<const std::byte> data, bool little_endian = true) noexcept
+  constexpr cursor(std::span<const std::byte> data,
+                   bool little_endian = true) noexcept
       : data_(data), pos_(0), le_(little_endian) {}
 
   [[nodiscard]] constexpr size_t tell() const noexcept { return pos_; }
@@ -67,19 +68,25 @@ public:
   [[nodiscard]] constexpr size_t remaining() const noexcept {
     return pos_ <= data_.size() ? data_.size() - pos_ : 0;
   }
-  [[nodiscard]] constexpr bool eof() const noexcept { return pos_ >= data_.size(); }
+  [[nodiscard]] constexpr bool eof() const noexcept {
+    return pos_ >= data_.size();
+  }
   [[nodiscard]] constexpr bool is_little_endian() const noexcept { return le_; }
 
   constexpr void set_endian(bool le) noexcept { le_ = le; }
 
   [[nodiscard]] constexpr bool seek(size_t offset) noexcept {
-    if (offset > data_.size()) return false;
+    if (offset > data_.size()) {
+      return false;
+    }
     pos_ = offset;
     return true;
   }
 
   [[nodiscard]] constexpr bool skip(size_t bytes) noexcept {
-    if (bytes > remaining()) return false;
+    if (bytes > remaining()) {
+      return false;
+    }
     pos_ += bytes;
     return true;
   }
@@ -87,7 +94,9 @@ public:
   template <typename T>
     requires std::is_integral_v<T>
   [[nodiscard]] std::expected<T, error_code> read_int() noexcept {
-    if (remaining() < sizeof(T)) return std::unexpected(error_code::truncated_data);
+    if (remaining() < sizeof(T)) {
+      return std::unexpected(error_code::truncated_data);
+    }
     T val{};
     std::memcpy(&val, data_.data() + pos_, sizeof(T));
     pos_ += sizeof(T);
@@ -102,7 +111,8 @@ public:
 
   [[nodiscard]] std::expected<uint64_t, error_code> read_uleb128() noexcept;
   [[nodiscard]] std::expected<int64_t, error_code> read_sleb128() noexcept;
-  [[nodiscard]] std::expected<std::string_view, error_code> read_cstring() noexcept;
+  [[nodiscard]] std::expected<std::string_view, error_code>
+  read_cstring() noexcept;
   [[nodiscard]] std::expected<std::span<const std::byte>, error_code>
   read_bytes(size_t count) noexcept;
 
@@ -117,8 +127,8 @@ private:
 // ============================================================================
 struct elf_header {
   std::array<uint8_t, 16> ident{};
-  uint8_t  elf_class{0};     // 1 = 32-bit, 2 = 64-bit
-  uint8_t  data_encoding{0}; // 1 = LSB, 2 = MSB
+  uint8_t elf_class{0};     // 1 = 32-bit, 2 = 64-bit
+  uint8_t data_encoding{0}; // 1 = LSB, 2 = MSB
   uint16_t type{0};
   uint16_t machine{0};
   uint32_t version{0};
@@ -153,8 +163,8 @@ struct symbol {
   std::string_view name;
   uint64_t value{0};
   uint64_t size{0};
-  uint8_t  info{0};
-  uint8_t  other{0};
+  uint8_t info{0};
+  uint8_t other{0};
   uint16_t shndx{0};
 
   [[nodiscard]] constexpr uint8_t bind() const noexcept { return info >> 4; }
@@ -167,11 +177,16 @@ public:
   parse(std::span<const std::byte> image);
 
   [[nodiscard]] const elf_header& header() const noexcept { return hdr_; }
-  [[nodiscard]] const std::vector<section_header>& sections() const noexcept { return sections_; }
-  [[nodiscard]] bool is_little_endian() const noexcept { return hdr_.data_encoding == 1; }
+  [[nodiscard]] const std::vector<section_header>& sections() const noexcept {
+    return sections_;
+  }
+  [[nodiscard]] bool is_little_endian() const noexcept {
+    return hdr_.data_encoding == 1;
+  }
   [[nodiscard]] bool is_64bit() const noexcept { return hdr_.elf_class == 2; }
 
-  [[nodiscard]] std::optional<section_header> find_section(std::string_view name) const noexcept;
+  [[nodiscard]] std::optional<section_header>
+  find_section(std::string_view name) const noexcept;
 
   [[nodiscard]] std::expected<std::vector<symbol>, error_code>
   read_symbols(const section_header& symtab) const;
@@ -186,13 +201,14 @@ private:
 };
 
 // ============================================================================
-// DWARF 4 & DWARF 5 Parser (.debug_info, .debug_abbrev, .debug_line, .debug_aranges)
+// DWARF 4 & DWARF 5 Parser (.debug_info, .debug_abbrev, .debug_line,
+// .debug_aranges)
 // ============================================================================
 struct dwarf_attribute {
   uint64_t name{0}; // DW_AT_*
   uint64_t form{0}; // DW_FORM_*
   uint64_t uint_val{0};
-  int64_t  sint_val{0};
+  int64_t sint_val{0};
   std::string_view str_val;
   std::span<const std::byte> block_val;
 };
@@ -227,10 +243,10 @@ struct dwarf_line_table {
 struct dwarf_cu {
   uint64_t unit_offset{0};
   uint64_t unit_length{0};
-  uint16_t version{4};      // 4 or 5
-  uint8_t  unit_type{0x01}; // DW_UT_compile (DWARF 5)
-  uint8_t  address_size{4};
-  bool     is_dwarf64{false};
+  uint16_t version{4};     // 4 or 5
+  uint8_t unit_type{0x01}; // DW_UT_compile (DWARF 5)
+  uint8_t address_size{4};
+  bool is_dwarf64{false};
   uint64_t abbrev_offset{0};
   uint64_t die_start_offset{0};
   uint64_t next_cu_offset{0};
@@ -241,7 +257,9 @@ public:
   [[nodiscard]] static std::expected<dwarf_context, error_code>
   create(const elf_image& elf);
 
-  [[nodiscard]] bool has_debug_info() const noexcept { return !debug_info_.empty(); }
+  [[nodiscard]] bool has_debug_info() const noexcept {
+    return !debug_info_.empty();
+  }
 
   [[nodiscard]] std::expected<std::vector<dwarf_cu>, error_code>
   compilation_units() const;
@@ -252,15 +270,19 @@ public:
   [[nodiscard]] std::expected<dwarf_line_table, error_code>
   parse_line_table(uint64_t stmt_list_offset, uint8_t address_size) const;
 
-  [[nodiscard]] std::span<const std::byte> debug_ranges() const noexcept { return debug_ranges_; }
-  [[nodiscard]] std::span<const std::byte> debug_rnglists() const noexcept { return debug_rnglists_; }
+  [[nodiscard]] std::span<const std::byte> debug_ranges() const noexcept {
+    return debug_ranges_;
+  }
+  [[nodiscard]] std::span<const std::byte> debug_rnglists() const noexcept {
+    return debug_rnglists_;
+  }
   [[nodiscard]] bool is_little_endian() const noexcept { return le_; }
 
 private:
   struct attr_spec {
     uint64_t name{0};
     uint64_t form{0};
-    int64_t  implicit_const{0};
+    int64_t implicit_const{0};
   };
 
   struct abbrev_decl {
@@ -274,9 +296,9 @@ private:
   parse_abbrev_table(uint64_t offset) const;
 
   [[nodiscard]] std::expected<dwarf_attribute, error_code>
-  decode_attribute(cursor& cur, const dwarf_cu& cu, uint64_t name, uint64_t form,
-                   int64_t implicit_const, uint64_t str_offsets_base,
-                   uint64_t addr_base) const;
+  decode_attribute(cursor& cur, const dwarf_cu& cu, uint64_t name,
+                   uint64_t form, int64_t implicit_const,
+                   uint64_t str_offsets_base, uint64_t addr_base) const;
 
   bool le_{true};
   std::span<const std::byte> debug_info_;

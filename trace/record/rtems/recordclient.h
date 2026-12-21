@@ -64,13 +64,9 @@ typedef enum {
   RTEMS_RECORD_CLIENT_ERROR_PER_CPU_ITEMS_OVERFLOW
 } rtems_record_client_status;
 
-typedef rtems_record_client_status ( *rtems_record_client_handler )(
-  uint64_t            bt,
-  uint32_t            cpu,
-  rtems_record_event  event,
-  uint64_t            data,
-  void               *arg
-);
+typedef rtems_record_client_status (*rtems_record_client_handler)(
+    uint64_t bt, uint32_t cpu, rtems_record_event event, uint64_t data,
+    void* arg);
 
 typedef struct {
   uint64_t uptime_bt;
@@ -116,7 +112,7 @@ typedef struct {
    * Once the time stamp association with the uptime is known, the hold back
    * items can be processed.
    */
-  rtems_record_item_64 *items;
+  rtems_record_item_64* items;
 
   /**
    * @brief The item capacity of the hold back storage.
@@ -131,7 +127,7 @@ typedef struct {
 
 typedef struct rtems_record_client_context {
   uint64_t to_bt_scaler;
-  rtems_record_client_per_cpu per_cpu[ RTEMS_RECORD_CLIENT_MAXIMUM_CPU_COUNT ];
+  rtems_record_client_per_cpu per_cpu[RTEMS_RECORD_CLIENT_MAXIMUM_CPU_COUNT];
   uint32_t cpu;
   uint32_t cpu_count;
   uint32_t per_cpu_items;
@@ -140,16 +136,13 @@ typedef struct rtems_record_client_context {
     rtems_record_item_64 format_64;
   } item;
   size_t todo;
-  void *pos;
-  rtems_record_client_status ( *consume )(
-    struct rtems_record_client_context *,
-    const void *,
-    size_t
-  );
+  void* pos;
+  rtems_record_client_status (*consume)(struct rtems_record_client_context*,
+                                        const void*, size_t);
   rtems_record_client_handler handler;
-  void *handler_arg;
+  void* handler_arg;
   size_t data_size;
-  uint32_t header[ 2 ];
+  uint32_t header[2];
   rtems_record_client_status status;
 } rtems_record_client_context;
 
@@ -163,11 +156,9 @@ typedef struct rtems_record_client_context {
  * @param handler The handler is invoked for each received record item.
  * @param arg The handler argument.
  */
-rtems_record_client_status rtems_record_client_init(
-  rtems_record_client_context *ctx,
-  rtems_record_client_handler  handler,
-  void                        *arg
-);
+rtems_record_client_status
+rtems_record_client_init(rtems_record_client_context* ctx,
+                         rtems_record_client_handler handler, void* arg);
 
 /**
  * @brief Runs the record client to consume new stream data.
@@ -176,11 +167,9 @@ rtems_record_client_status rtems_record_client_init(
  * @param buf The buffer with new stream data.
  * @param n The size of the buffer.
  */
-rtems_record_client_status rtems_record_client_run(
-  rtems_record_client_context *ctx,
-  const void                  *buf,
-  size_t                       n
-);
+rtems_record_client_status
+rtems_record_client_run(rtems_record_client_context* ctx, const void* buf,
+                        size_t n);
 
 /**
  * @brief Drains all internal buffers and frees the allocated resources.
@@ -190,43 +179,32 @@ rtems_record_client_status rtems_record_client_run(
  *
  * @param ctx The record client context.
  */
-void rtems_record_client_destroy(
-  rtems_record_client_context *ctx
-);
+void rtems_record_client_destroy(rtems_record_client_context* ctx);
 
-static inline void rtems_record_client_set_handler(
-  rtems_record_client_context *ctx,
-  rtems_record_client_handler  handler
-)
-{
+static inline void
+rtems_record_client_set_handler(rtems_record_client_context* ctx,
+                                rtems_record_client_handler handler) {
   ctx->handler = handler;
 }
 
-static inline uint64_t rtems_record_client_bintime_to_nanoseconds(
-  uint64_t bt
-)
-{
+static inline uint64_t rtems_record_client_bintime_to_nanoseconds(uint64_t bt) {
   uint64_t ns_per_sec;
   uint64_t nanoseconds;
 
   ns_per_sec = 1000000000ULL;
-  nanoseconds = ns_per_sec * ( (uint32_t) ( bt >> 32 ) );
-  nanoseconds += ( ns_per_sec * (uint32_t) bt ) >> 32;
+  nanoseconds = ns_per_sec * ((uint32_t)(bt >> 32));
+  nanoseconds += (ns_per_sec * (uint32_t)bt) >> 32;
 
   return nanoseconds;
 }
 
 static inline void rtems_record_client_bintime_to_seconds_and_nanoseconds(
-  uint64_t  bt,
-  uint32_t *seconds,
-  uint32_t *nanoseconds
-)
-{
+    uint64_t bt, uint32_t* seconds, uint32_t* nanoseconds) {
   uint64_t ns_per_sec;
 
   ns_per_sec = 1000000000ULL;
-  *seconds = (uint32_t) ( bt >> 32 );
-  *nanoseconds = (uint32_t) ( ( ns_per_sec * (uint32_t) bt ) >> 32 );
+  *seconds = (uint32_t)(bt >> 32);
+  *nanoseconds = (uint32_t)((ns_per_sec * (uint32_t)bt) >> 32);
 }
 
 /** @} */

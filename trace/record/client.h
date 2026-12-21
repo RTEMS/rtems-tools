@@ -52,7 +52,7 @@
 enum { kReadBufferSize = 65536 };
 
 class ErrnoException : public std::runtime_error {
- public:
+public:
   ErrnoException(std::string msg)
       : std::runtime_error(msg + ": " + std::strerror(errno)) {
     // Nothing to do
@@ -60,7 +60,7 @@ class ErrnoException : public std::runtime_error {
 };
 
 class FileDescriptor {
- public:
+public:
   FileDescriptor() = default;
 
   FileDescriptor(const FileDescriptor&) = delete;
@@ -75,13 +75,13 @@ class FileDescriptor {
 
   void Destroy();
 
- private:
+private:
   int fd_ = -1;
   ssize_t (*reader_)(int fd, void* buf, size_t n) = nullptr;
 };
 
 class ConfigFile {
- public:
+public:
   static const std::string kNoError;
 
   ConfigFile() = default;
@@ -96,19 +96,17 @@ class ConfigFile {
 
   void Parse(const char* file);
 
- private:
-  std::map<std::string, std::pair<Parser, void*> > parser_;
+private:
+  std::map<std::string, std::pair<Parser, void*>> parser_;
 
   std::string error_;
 
-  static int INIHandler(void* user,
-                        const char* section,
-                        const char* name,
+  static int INIHandler(void* user, const char* section, const char* name,
                         const char* value);
 };
 
 class Filter {
- public:
+public:
   Filter() = default;
 
   Filter(const Filter&) = default;
@@ -123,18 +121,16 @@ class Filter {
 class Client;
 
 class LogFilter : public Filter {
- public:
+public:
   LogFilter(Client& client)
-      : client_(client),
-        state_(kSearchBeginOfRecords),
-        sub_state_(kBeginOfRecords),
-        consumed_(0) {}
+      : client_(client), state_(kSearchBeginOfRecords),
+        sub_state_(kBeginOfRecords), consumed_(0) {}
 
   virtual ~LogFilter() = default;
 
   virtual bool Run(void** buf, size_t* n);
 
- private:
+private:
   enum State {
     kSearchBeginOfRecords,
     kExpectBase64Begin,
@@ -162,7 +158,7 @@ class LogFilter : public Filter {
 };
 
 class Base64Filter : public Filter {
- public:
+public:
   Base64Filter() = default;
 
   Base64Filter(const Base64Filter&) = default;
@@ -173,7 +169,7 @@ class Base64Filter : public Filter {
 
   virtual bool Run(void** buf, size_t* n);
 
- private:
+private:
   int digits_ = 0;
   bool seen_end_ = false;
   int val_[4];
@@ -184,7 +180,7 @@ class Base64Filter : public Filter {
 
 #ifdef HAVE_ZLIB_H
 class ZlibFilter : public Filter {
- public:
+public:
   ZlibFilter();
 
   ZlibFilter(const ZlibFilter&) = default;
@@ -195,14 +191,14 @@ class ZlibFilter : public Filter {
 
   virtual bool Run(void** buf, size_t* n);
 
- private:
+private:
   z_stream stream_;
   std::vector<Bytef> buffer_;
 };
 #endif
 
 class Client {
- public:
+public:
   Client() = default;
 
   Client(const Client&) = delete;
@@ -223,14 +219,14 @@ class Client {
 
   void set_limit(uint64_t limit) { limit_ = limit; }
 
- protected:
+protected:
   void Initialize(rtems_record_client_handler handler) {
     rtems_record_client_init(&base_, handler, this);
   }
 
   size_t data_size() const { return base_.data_size; };
 
- private:
+private:
   rtems_record_client_context base_;
   std::list<Filter*> filters_;
   FileDescriptor input_;
@@ -240,4 +236,4 @@ class Client {
   void Flush();
 };
 
-#endif  // RTEMS_TOOLS_TRACE_RECORD_CLIENT_H_
+#endif // RTEMS_TOOLS_TRACE_RECORD_CLIENT_H_

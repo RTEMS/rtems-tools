@@ -22,240 +22,224 @@
  *
  */
 
-#if !defined (_RLD_PEX_H_)
+#if !defined(_RLD_PEX_H_)
 #define _RLD_PEX_H_
 
+#include "rld.h"
 #include <list>
 #include <string>
 #include <vector>
-#include "rld.h"
 
-namespace rld
-{
-  namespace process
-  {
-    /**
-     * Temporary file is a name and keep state.
-     */
-    struct tempfile_ref
-    {
-      const std::string name; //< The name of the tempfile.
-      bool              keep; //< If true do not delete this file.
+namespace rld {
+namespace process {
+/**
+ * Temporary file is a name and keep state.
+ */
+struct tempfile_ref {
+  const std::string name; //< The name of the tempfile.
+  bool keep;              //< If true do not delete this file.
 
-      tempfile_ref (const std::string& name, bool keep = false)
-        : name (name),
-          keep (keep) {
-      }
-    };
+  tempfile_ref(const std::string& name, bool keep = false)
+      : name(name), keep(keep) {}
+};
 
-    /**
-     * Manage temporary files. We keep these so we can delete them when
-     * we exit.
-     */
-    class temporary_files
-    {
-    public:
-      /**
-       * Container of temporary file names.
-       */
-      typedef std::list < tempfile_ref > tempfile_container;
+/**
+ * Manage temporary files. We keep these so we can delete them when
+ * we exit.
+ */
+class temporary_files {
+public:
+  /**
+   * Container of temporary file names.
+   */
+  typedef std::list<tempfile_ref> tempfile_container;
 
-      /**
-       * Construct the temporary files.
-       */
-      temporary_files ();
+  /**
+   * Construct the temporary files.
+   */
+  temporary_files();
 
-      /**
-       * Destruct cleaning up.
-       */
-      ~temporary_files ();
+  /**
+   * Destruct cleaning up.
+   */
+  ~temporary_files();
 
-      /**
-       * Get a new temporary file name.
-       */
-      const std::string get (const std::string& suffix = ".rldxx",
-                             bool               keep = false);
+  /**
+   * Get a new temporary file name.
+   */
+  const std::string get(const std::string& suffix = ".rldxx",
+                        bool keep = false);
 
-      /**
-       * Remove the temporary file.
-       */
-      void erase (const std::string& name);
+  /**
+   * Remove the temporary file.
+   */
+  void erase(const std::string& name);
 
-      /**
-       * Set the tempfile reference keep state to true.
-       */
-      void keep (const std::string& name);
+  /**
+   * Set the tempfile reference keep state to true.
+   */
+  void keep(const std::string& name);
 
-      /**
-       * Remove all temporary files.
-       */
-      void clean_up ();
+  /**
+   * Remove all temporary files.
+   */
+  void clean_up();
 
-    private:
+private:
+  /*
+   * Delete the tempfile given the reference if not keeping.
+   */
+  void unlink(const tempfile_ref& ref);
 
-      /*
-       * Delete the tempfile given the reference if not keeping.
-       */
-      void unlink (const tempfile_ref& ref);
+  tempfile_container tempfiles; //< The temporary files.
+};
 
-      tempfile_container tempfiles; //< The temporary files.
+/**
+ * Handle the output files from the process.
+ */
+class tempfile {
+public:
+  /**
+   * Get a temporary file name given a suffix.
+   */
+  tempfile(const std::string& suffix = ".rldxx", bool keep = false);
 
-    };
+  /**
+   * Clean up the temporary file.
+   */
+  ~tempfile();
 
-    /**
-     * Handle the output files from the process.
-     */
-    class tempfile
-    {
-    public:
+  /**
+   * Open the temporary file. It can optionally be written too.
+   */
+  void open(bool writable = false);
 
-      /**
-       * Get a temporary file name given a suffix.
-       */
-      tempfile (const std::string& suffix = ".rldxx", bool keep = false);
+  /**
+   * Close the temporary file.
+   */
+  void close();
 
-      /**
-       * Clean up the temporary file.
-       */
-      ~tempfile ();
+  /**
+   * Override the temp file name automatically assigned with this name. The
+   * suffix is appended if requested.
+   */
+  void override(const std::string& name, bool append_suffix = true);
 
-      /**
-       * Open the temporary file. It can optionally be written too.
-       */
-      void open (bool writable = false);
+  /**
+   * Set the temp file keep state to true so it is not deleted.
+   */
+  void keep();
 
-      /**
-       * Close the temporary file.
-       */
-      void close ();
+  /**
+   * The name of the temp file.
+   */
+  const std::string& name() const;
 
-      /**
-       * Override the temp file name automatically assigned with this name. The
-       * suffix is appended if requested.
-       */
-      void override (const std::string& name, bool append_suffix = true);
+  /**
+   * Size of the file.
+   */
+  size_t size();
 
-      /**
-       * Set the temp file keep state to true so it is not deleted.
-       */
-      void keep ();
+  /**
+   * Read all the file.
+   */
+  void read(std::string& all);
 
-      /**
-       * The name of the temp file.
-       */
-      const std::string& name () const;
+  /**
+   * Read a line at a time.
+   */
+  void read_line(std::string& line);
 
-      /**
-       * Size of the file.
-       */
-      size_t size ();
+  /**
+   * Write the string to the file.
+   */
+  void write(const std::string& s);
 
-      /**
-       * Read all the file.
-       */
-      void read (std::string& all);
+  /**
+   * Write the string as a line to the file.
+   */
+  void write_line(const std::string& s);
 
-      /**
-       * Read a line at a time.
-       */
-      void read_line (std::string& line);
+  /**
+   * Write the strings to the file using a suitable line separator.
+   */
+  void write_lines(const rld::strings& ss);
 
-      /**
-       * Write the string to the file.
-       */
-      void write (const std::string& s);
+  /**
+   * Output the file.
+   */
+  void output(const std::string& prefix, std::ostream& out,
+              bool line_numbers = false);
 
-      /**
-       * Write the string as a line to the file.
-       */
-      void write_line (const std::string& s);
+  /**
+   * Output the file.
+   */
+  void output(std::ostream& out);
 
-      /**
-       * Write the strings to the file using a suitable line separator.
-       */
-      void write_lines (const rld::strings& ss);
+private:
+  std::string _name;        //< The name of the file.
+  const std::string suffix; //< The temp file's suffix.
+  bool overridden;          //< The name is overridden; may no exist.
+  int fd;                   //< The file descriptor
+  char buf[256];            //< The read buffer.
+  size_t level;             //< The level of data in the buffer.
+};
 
-      /**
-       * Output the file.
-       */
-      void output (const std::string& prefix,
-                   std::ostream&      out,
-                   bool               line_numbers = false);
+/**
+ * Keep the temporary files.
+ */
+void set_keep_temporary_files();
 
-      /**
-       * Output the file.
-       */
-      void output (std::ostream& out);
+/**
+ * Clean up the temporaryes.
+ */
+void temporaries_clean_up();
 
-    private:
+/**
+ * The arguments containter has a single argument per element.
+ */
+typedef std::vector<std::string> arg_container;
 
-      std::string       _name;      //< The name of the file.
-      const std::string suffix;     //< The temp file's suffix.
-      bool              overridden; //< The name is overridden; may no exist.
-      int               fd;         //< The file descriptor
-      char              buf[256];   //< The read buffer.
-      size_t            level;      //< The level of data in the buffer.
-    };
+/**
+ * Split a string and append to the arguments.
+ */
+void args_append(arg_container& args, const std::string& str);
 
-    /**
-     * Keep the temporary files.
-     */
-    void set_keep_temporary_files ();
+/**
+ * Execute result.
+ */
+struct status {
+  enum types {
+    normal, //< The process terminated normally by a call to _exit(2) or
+            //exit(3).
+    signal, //< The process terminated due to receipt of a signal.
+    stopped //< The process has not terminated, but has stopped and can be
+            //restarted.
+  };
 
-    /**
-     * Clean up the temporaryes.
-     */
-    void temporaries_clean_up ();
+  types type; //< Type of status.
+  int code;   //< The status code returned.
+};
 
-    /**
-     * The arguments containter has a single argument per element.
-     */
-    typedef std::vector < std::string > arg_container;
+/**
+ * Execute a process and capture stdout and stderr. The first element is
+ * the program name to run. Return an error code.
+ */
+status execute(const std::string& pname, const arg_container& args,
+               const std::string& outname, const std::string& errname);
 
-    /**
-     * Split a string and append to the arguments.
-     */
-    void args_append (arg_container& args, const std::string& str);
+/**
+ * Execute a process and capture stdout and stderr given a command line
+ * string. Return an error code.
+ */
+status execute(const std::string& pname, const std::string& command,
+               const std::string& outname, const std::string& errname);
 
-    /**
-     * Execute result.
-     */
-    struct status
-    {
-      enum types
-      {
-        normal, //< The process terminated normally by a call to _exit(2) or exit(3).
-        signal, //< The process terminated due to receipt of a signal.
-        stopped //< The process has not terminated, but has stopped and can be restarted.
-      };
-
-      types type; //< Type of status.
-      int   code; //< The status code returned.
-    };
-
-    /**
-     * Execute a process and capture stdout and stderr. The first element is
-     * the program name to run. Return an error code.
-     */
-    status execute (const std::string&   pname,
-                    const arg_container& args,
-                    const std::string&   outname,
-                    const std::string&   errname);
-
-    /**
-     * Execute a process and capture stdout and stderr given a command line
-     * string. Return an error code.
-     */
-    status execute (const std::string& pname,
-                    const std::string& command,
-                    const std::string& outname,
-                    const std::string& errname);
-
-    /**
-     * Parse a command line into arguments. It support quoting.
-     */
-    void parse_command_line (const std::string& command, arg_container& args);
-  }
-}
+/**
+ * Parse a command line into arguments. It support quoting.
+ */
+void parse_command_line(const std::string& command, arg_container& args);
+} // namespace process
+} // namespace rld
 
 #endif
