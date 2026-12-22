@@ -374,6 +374,12 @@ class execute(object):
                 stdout_thread.join(2)
             if stderr_thread:
                 stderr_thread.join(2)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
         return exitcode
 
     def open(self,
@@ -459,7 +465,7 @@ class execute(object):
                                         stdin=stdin,
                                         stdout=stdout,
                                         stderr=stderr,
-                                        close_fds=False,
+                                        close_fds=True,
                                         universal_newlines=False)
             else:
                 for i, cmd in enumerate(pipe_commands):
@@ -479,7 +485,7 @@ class execute(object):
                                                 stdin=proc.stdout,
                                                 stdout=stdout,
                                                 stderr=stderr,
-                                                close_fds=False,
+                                                close_fds=True,
                                                 universal_newlines=False)
                     else:
                         proc = subprocess.Popen(cmd,

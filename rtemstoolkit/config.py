@@ -547,7 +547,8 @@ class file(object):
         # they match. This closes an opening '{' that is on another
         # line.
         #
-        for l in config:
+        while self.lc < len(config):
+            l = config[self.lc]
             self.lc += 1
             l = _clean(l)
             if len(l) == 0:
@@ -771,7 +772,8 @@ class file(object):
         try:
             log.trace('config: %s: _open: %s' %
                       (self.init_name, path.host(configname)))
-            config = open(path.host(configname), 'r')
+            with open(path.host(configname), 'r') as f:
+                config = f.readlines()
         except IOError as err:
             raise error.general('error opening config file: %s' %
                                 (path.host(configname)) + ': ' + str(err))
@@ -779,34 +781,26 @@ class file(object):
 
         self._includes += [configname]
 
-        try:
-            dir = None
-            info = None
-            data = []
-            while True:
-                r = self._parse(config, dir, info)
-                if r[0] == 'control':
-                    if r[1] == '%end':
-                        break
-                    log.warning("unexpected '%s'" % (r[1]))
-                elif r[0] == 'directive':
-                    if r[1] == '%include':
-                        self.load(r[2][0])
-                        continue
-                    dir, info, data = self._process_directive(
-                        r, dir, info, data)
-                elif r[0] == 'data':
-                    dir, info, data = self._process_data(r, dir, info, data)
-                else:
-                    self._error("%d: invalid parse state: '%s" %
-                                (self.lc, r[0]))
-            if dir is not None:
-                self._directive_extend(dir, data)
-        except:
-            config.close()
-            raise
-
-        config.close()
+        dir = None
+        info = None
+        data = []
+        while True:
+            r = self._parse(config, dir, info)
+            if r[0] == 'control':
+                if r[1] == '%end':
+                    break
+                log.warning("unexpected '%s'" % (r[1]))
+            elif r[0] == 'directive':
+                if r[1] == '%include':
+                    self.load(r[2][0])
+                    continue
+                dir, info, data = self._process_directive(r, dir, info, data)
+            elif r[0] == 'data':
+                dir, info, data = self._process_data(r, dir, info, data)
+            else:
+                self._error("%d: invalid parse state: '%s" % (self.lc, r[0]))
+        if dir is not None:
+            self._directive_extend(dir, data)
 
         self.name = save_name
         self.lc = save_lc
