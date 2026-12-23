@@ -64,7 +64,7 @@ bool is_cplusplus(const std::string& name) {
 
 symbol::symbol()
     : index_(-1), demangled_ready_(true), object_(0), references_(0) {
-  memset(&esym_, 0, sizeof(esym_));
+  esym_ = {};
 }
 
 symbol::symbol(int index, const std::string& name, files::object& object,
@@ -83,14 +83,14 @@ symbol::symbol(int index, const std::string& name, const elf::elf_sym& esym)
 symbol::symbol(const std::string& name, const elf::elf_addr value)
     : index_(-1), name_(name), demangled_ready_(false), object_(0),
       references_(0) {
-  memset(&esym_, 0, sizeof(esym_));
+  esym_ = {};
   esym_.st_value = value;
 }
 
 symbol::symbol(const char* name, const elf::elf_addr value)
     : index_(-1), name_(name), demangled_ready_(false), object_(0),
       references_(0) {
-  memset(&esym_, 0, sizeof(esym_));
+  esym_ = {};
   esym_.st_value = value;
 }
 
